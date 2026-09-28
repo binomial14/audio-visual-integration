@@ -1,0 +1,73 @@
+# --- Secrets ---
+.env
+.env.*
+*.key
+secrets.yaml
+.hf_token
+
+# --- Large files: keep manifests, not media ---
+# Raw and processed video/audio
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.webm
+*.wav
+*.mp3
+*.flac
+*.m4a
+
+# Model checkpoints and extracted features
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.bin
+*.onnx
+*.npy
+*.npz
+*.h5
+*.pkl
+
+# Data directories — track manifests/annotations by force-adding:
+#   git add -f data/manifests/vggsound.jsonl
+data/raw/
+data/interim/
+data/processed/
+data/cache/
+checkpoints/
+features/
+outputs/
+
+# --- Tooling caches ---
+.cache/
+~/.cache/huggingface
+wandb/
+mlruns/
+lightning_logs/
+runs/
+*.log
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+env/
+.python-version
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
