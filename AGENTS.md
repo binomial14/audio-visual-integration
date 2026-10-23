@@ -39,7 +39,13 @@ Copied work that isn't attributed is plagiarism, whether a person or a model did
 
 ## Experiments and evaluation
 
-Each run writes `experiments/<date>-<name>/` with `config.yaml` (model revision + seed), `results.json` (per-example, not just aggregates), and `notes.md`. Metrics derive from `results.json`, never hand-transcribed.
+Experiment results go to Weights & Biases (project `av-integration`), not into the repo. Each run logs:
+
+- **config**: model revision, seed, data subset, prompt, and every preprocessing setting (frames, audio length).
+- **per-example results** as a `wandb.Table` (one row per item, every condition), not just aggregates.
+- **summary metrics** computed from that table, and the raw output file as an artifact.
+
+Numbers in docs (e.g. `BENCHMARKS.md`) link to the run they came from and are never hand-transcribed. Keep API keys in `~/.netrc` or the environment, never in the repo. If a compute node has no internet, log with `WANDB_MODE=offline` and `wandb sync` from a login node.
 
 The ablation conditions (`full`, `mute`, `single-frame`, `frame-only`, `shuffle`) are this project's core instrument:
 
