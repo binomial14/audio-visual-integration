@@ -1,0 +1,5 @@
+item_id,label,duplicate_choices
+avqa_001,needs-both,False
+avqa_002,vision-solvable,False
+avqa_003,needs-both,True
+avqa_004,audio-solvable,False
