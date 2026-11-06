@@ -14,3 +14,8 @@ git checkout -b lw/vggsound-loader
 **Large files.** Raw video, checkpoints, and extracted features stay out of git. Commit the manifest that points to them.
 
 **Agents.** If you use an AI coding agent here, see [AGENTS.md](AGENTS.md).
+
+## Components
+
+- [Synthetic video generation](synthetic_video/README.md): Unity sources, JSON contract,
+  CPU Slurm pipeline, and [teammate handoff guide](synthetic_video/docs/TEAM_HANDOFF.md).

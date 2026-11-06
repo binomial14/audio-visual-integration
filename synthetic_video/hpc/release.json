@@ -1,0 +1,16 @@
+{
+  "bundle_version": 5,
+  "artifact_kind": "source contribution; compiled player and runtime distributed separately",
+  "recommended_render_command": "bash hpc/submit_pilot.sh render-cpu",
+  "recommended_partition": "n2c48m24",
+  "reference_bundle": {
+    "filename": "synthetic-video-cloudburst-v5-offline.tar.gz",
+    "sha256": "7d86a32a34361377e3230eb6d10d7690d0b46b5870fc0e5b27c8e4dbe2e97bea",
+    "url": null,
+    "availability": "Request from the project owner or publish a team release before linking here"
+  },
+  "reference_runtime_sha256": "af256812b42ed270ddb13d870359fa2917e907fe6a04337e7477f0c6423a4064",
+  "model_evaluation_wandb_project": "av-integration",
+  "model_evaluation_runs": [],
+  "verification_instructions": "docs/REPOSITORY_REVIEW.md"
+}

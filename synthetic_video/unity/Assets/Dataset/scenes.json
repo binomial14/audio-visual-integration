@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "seed": 42,
+  "duration_s": 5,
+  "fps": 30,
+  "resolution": [640, 360],
+  "room": {"width": 12, "depth": 8, "height": 4.5},
+  "camera": {"position": [6, -12, 6], "look_at": [0, 0, 1.1], "orthographic_scale": 9.5},
+  "clips": [
+    {
+      "id": "01_ball_move", "description": "A ball rolls across the room.",
+      "objects": [{"id": "ball", "type": "ball", "position": [-2.5, 0, 0.28]}],
+      "actions": [{"type": "move", "actor": "ball", "start_s": 0.5, "end_s": 4.5, "to": [2.5, 0, 0.28]}]
+    },
+    {
+      "id": "02_ball_drop", "description": "A suspended ball is released and falls to the floor.",
+      "objects": [{"id": "ball", "type": "ball", "position": [0, 0, 2.8]}],
+      "actions": [{"type": "drop", "actor": "ball", "start_s": 1.0, "end_s": 5.0}]
+    },
+    {
+      "id": "03_person_move", "description": "A person walks across the room.",
+      "objects": [{"id": "person", "type": "person", "position": [-2.3, 0, 0]}],
+      "actions": [{"type": "move", "actor": "person", "start_s": 0.5, "end_s": 4.5, "to": [2.3, 0, 0]}]
+    },
+    {
+      "id": "04_person_run", "description": "A person runs from right to left.",
+      "objects": [{"id": "person", "type": "person", "position": [2.5, 0, 0]}],
+      "actions": [{"type": "run", "actor": "person", "start_s": 0.8, "end_s": 3.2, "to": [-2.5, 0, 0]}]
+    },
+    {
+      "id": "05_person_speak", "description": "A person visibly speaks and gestures; audio is intentionally absent.",
+      "objects": [{"id": "person", "type": "person", "position": [0, 0, 0]}],
+      "actions": [{"type": "speak", "actor": "person", "start_s": 0.8, "end_s": 4.2}]
+    },
+    {
+      "id": "06_dog_move", "description": "A dog walks from right to left.",
+      "objects": [{"id": "dog", "type": "dog", "position": [2.4, 0, 0]}],
+      "actions": [{"type": "move", "actor": "dog", "start_s": 0.5, "end_s": 4.5, "to": [-2.4, 0, 0]}]
+    },
+    {
+      "id": "07_dog_run", "description": "A dog runs across the room.",
+      "objects": [{"id": "dog", "type": "dog", "position": [-2.6, 0, 0]}],
+      "actions": [{"type": "run", "actor": "dog", "start_s": 0.8, "end_s": 3.0, "to": [2.6, 0, 0]}]
+    },
+    {
+      "id": "08_dog_bark", "description": "A dog makes three visible barking motions; audio is intentionally absent.",
+      "objects": [{"id": "dog", "type": "dog", "position": [0, -0.3, 0]}],
+      "actions": [
+        {"type": "bark", "actor": "dog", "start_s": 1.0, "end_s": 1.5},
+        {"type": "bark", "actor": "dog", "start_s": 2.3, "end_s": 2.8},
+        {"type": "bark", "actor": "dog", "start_s": 3.6, "end_s": 4.1}
+      ]
+    },
+    {
+      "id": "09_person_drop_ball", "description": "A person holds a ball, opens their hand, and releases it.",
+      "objects": [
+        {"id": "person", "type": "person", "position": [-1.0, 0, 0]},
+        {"id": "ball", "type": "ball", "position": [-0.35, 0, 1.35]}
+      ],
+      "actions": [{"type": "drop", "actor": "ball", "source": "person", "start_s": 1.5, "end_s": 5.0}]
+    },
+    {
+      "id": "10_person_speak_then_dog_bark", "description": "A person speaks, then a dog barks twice beside a stationary ball. Audio is intentionally absent.",
+      "objects": [
+        {"id": "person", "type": "person", "position": [-1.5, 0, 0]},
+        {"id": "dog", "type": "dog", "position": [1.5, 0, 0]},
+        {"id": "ball", "type": "ball", "position": [0.1, -0.1, 0.28]}
+      ],
+      "actions": [
+        {"type": "speak", "actor": "person", "start_s": 0.5, "end_s": 2.2},
+        {"type": "bark", "actor": "dog", "start_s": 2.8, "end_s": 3.3},
+        {"type": "bark", "actor": "dog", "start_s": 3.8, "end_s": 4.3}
+      ]
+    }
+  ]
+}
