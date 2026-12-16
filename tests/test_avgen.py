@@ -1,0 +1,319 @@
+"""CPU tests for src/avgen on hand-made event tables (no data, no model). Run: python -I tests/test_avgen.py"""
+import random
+import sys
+import unittest
+from collections import Counter
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from avgen import answers, generate  # noqa: E402
+from avgen.families import BY_NAME, FAMILIES  # noqa: E402
+from avgen.ops import Invalid, execute, op_exists, op_nth, op_position, op_what_at  # noqa: E402
+from avgen.schema import OFFSCREEN, Event, Table, pos_bin  # noqa: E402
+
+
+def llp_toy() -> Table:
+    """10 s. Heard: dog 1-2, speech 3-4, dog 4-5, car 6-8 (never seen), dog 8-9. Seen: dog 0-3, cat 3-10."""
+    ev = [Event('a0', 'A', 'dog', 1.0, 2.0, src='v0'), Event('a1', 'A', 'speech', 3.0, 4.0, src=OFFSCREEN),
+          Event('a2', 'A', 'dog', 4.0, 5.0, src=OFFSCREEN), Event('a3', 'A', 'car', 6.0, 8.0, src=OFFSCREEN),
+          Event('a4', 'A', 'dog', 8.0, 9.0, src=OFFSCREEN),
+          Event('v0', 'V', 'dog', 0.0, 3.0), Event('v1', 'V', 'cat', 3.0, 10.0)]
+    return Table('llp/toy', 'llp', 'train', 'val', 'toy', {'video': 'x.mp4', 'audio': None}, 10.0, ev,
+                 {'A': True, 'V': True})
+
+
+def ava_toy() -> Table:
+    """Person left (v0) speaks 0.5-2.5 and 7.5-9.5; person right (v1) speaks 4-6."""
+    ev = [Event('a0', 'A', 'speech', 0.5, 2.5, src='v0'), Event('a1', 'A', 'speech', 4.0, 6.0, src='v1'),
+          Event('a2', 'A', 'speech', 7.5, 9.5, src='v0'),
+          Event('v0', 'V', 'person', 0.0, 10.0, pos='left'), Event('v1', 'V', 'person', 0.0, 10.0, pos='right')]
+    return Table('ava/toy', 'ava', 'train', 'train', 'toy', {'video': 'x.mp4', 'audio': None}, 10.0, ev,
+                 {'A': False, 'V': False}, {'speech_complete': True})
+
+
+def urbansas_toy() -> Table:
+    """Car track v1 moves left -> right over 0-6 s; bus track v2 on the right 5-10 s. Heard: car 0.5-4 (v1),
+    off-screen vehicle 5-7.5, bus 8-10 (v2)."""
+    ev = [Event('a0', 'A', 'car', 0.5, 4.0, src='v1'), Event('a1', 'A', 'vehicle', 5.0, 7.5, src=OFFSCREEN),
+          Event('a2', 'A', 'bus', 8.0, 10.0, src='v2'),
+          Event('v1', 'V', 'car', 0.0, 6.0, track=[[t / 2, 0.1 + t / 2 * 0.15] for t in range(12)]),
+          Event('v2', 'V', 'bus', 5.0, 10.0, track=[[5 + t / 2, 0.85] for t in range(10)])]
+    return Table('urbansas/toy', 'urbansas', 'test', 'location:x', 'toy', {'video': 'x.mp4', 'audio': 'x.wav'}, 10.0,
+                 ev, {'A': True, 'V': True})
+
+
+def s4_toy(pos: str = 'left') -> Table:
+    ev = [Event('a0', 'A', 'dog', 0.0, 5.0, src='v0'), Event('v0', 'V', 'dog', 0.0, 5.0, pos=pos)]
+    return Table('avsbench_s4/toy', 'avsbench_s4', 'train', 'train', 'toy', {'video': 'x', 'audio': 'y'}, 5.0, ev,
+                 {'A': False, 'V': False})
+
+
+def ms3_toy() -> Table:
+    tr = [[0.5, 0.2], [1.5, 0.2], [2.5, 0.5], [3.5, 0.8], [4.5, 0.8]]
+    ev = [Event('a0', 'A', 'sounding object', 0.0, 5.0, src='v0'),
+          Event('v0', 'V', 'sounding object', 0.0, 5.0, track=tr)]
+    return Table('avsbench_ms3/toy', 'avsbench_ms3', 'test', 'test', 'toy', {'video': 'x', 'audio': 'y'}, 5.0, ev,
+                 {'A': False, 'V': False})
+
+
+def vgg_toy() -> Table:
+    ev = [Event('a0', 'A', 'dog barking', None, None, src='v0'), Event('a1', 'A', 'wind noise', None, None, src=OFFSCREEN),
+          Event('a2', 'A', 'male speech', None, None, src=OFFSCREEN), Event('v0', 'V', 'dog barking', None, None)]
+    return Table('vggsounder/toy', 'vggsounder', 'test', 'vggsound_test', 'toy', {'video': 'x'}, 10.0, ev,
+                 {'A': True, 'V': True})
+
+
+ALL = [llp_toy, ava_toy, urbansas_toy, s4_toy, ms3_toy, vgg_toy]
+
+
+def run_family(name: str, tb: Table) -> dict:
+    """Valid candidates of a family on a table: key -> (answer value, trace, outs)."""
+    fam = BY_NAME[name]
+    out = {}
+    for c in fam.cands(tb):
+        try:
+            out[repr(c['key'])] = (c,) + execute(c['program'], tb)
+        except Invalid:
+            pass
+    return out
+
+
+class TestOps(unittest.TestCase):
+    def test_nth_and_gap(self):
+        tb = llp_toy()
+        self.assertEqual(op_nth(tb, 'A', 'dog', 2).id, 'a2')
+        self.assertEqual(op_nth(tb, 'A', 'dog', -1).id, 'a4')
+        with self.assertRaises(Invalid):
+            op_nth(tb, 'A', 'dog', 4)
+        tb.events.append(Event('a9', 'A', 'dog', 4.5, 4.9))  # starts 0.5 s after a2 < 1.25 s
+        with self.assertRaises(Invalid) as cm:
+            op_nth(tb, 'A', 'dog', 2)
+        self.assertEqual(cm.exception.check, 'gap')
+
+    def test_what_at(self):
+        tb = llp_toy()
+        self.assertEqual(op_what_at(tb, 'V', 5.0), 'cat')
+        with self.assertRaises(Invalid) as cm:
+            op_what_at(tb, 'V', 3.0)  # dog -> cat change at 3 s
+        self.assertEqual(cm.exception.check, 'boundary')
+        self.assertEqual(op_what_at(tb, 'V', 3.0, window='after'), 'cat')
+
+    def test_exists_closed_world(self):
+        self.assertEqual(op_exists(llp_toy(), 'V', 'car'), 'no')
+        with self.assertRaises(Invalid):
+            op_exists(ava_toy(), 'V', 'person')
+
+    def test_position(self):
+        self.assertEqual(pos_bin(0.2), 'left')
+        self.assertIsNone(pos_bin(0.34, 0.04))
+        tb = urbansas_toy()
+        car = tb.get('v1')
+        self.assertEqual(op_position(tb, car, 0.5), 'left')
+        self.assertEqual(op_position(tb, car, 5.0), 'right')
+        with self.assertRaises(Invalid):
+            op_position(tb, car, 1.5)  # cx crosses 1/3 near 1.5 s
+        self.assertEqual(op_position(tb, OFFSCREEN, 3.0), OFFSCREEN)
+
+    def test_executor_trace(self):
+        tb = llp_toy()
+        prog = BY_NAME['seen_when_heard'].cands(tb)
+        prog = [c for c in prog if c['key'] == ('dog', 2)][0]['program']
+        val, trace, outs = execute(prog, tb)
+        self.assertEqual(val, 'cat')
+        self.assertEqual([s['stream'] for s in trace], ['A', 'V'])
+        self.assertIn('second time from 4 to 5 s', trace[0]['fact'])
+        self.assertEqual(trace[1]['fact'], 'At 4 s the screen shows a cat.')
+        # override breaks only the chosen step; later steps run on the broken value
+        val2, tr2, _ = execute(prog, tb, {0: {'args': {'k': 1}}})
+        self.assertEqual(val2, 'dog')
+        self.assertTrue(tr2[0]['broken'] and not tr2[1]['broken'])
+
+
+class TestFamilies(unittest.TestCase):
+    def ans(self, name, tb, key):
+        return run_family(name, tb)[repr(key)][1]
+
+    def test_depth1(self):
+        self.assertEqual(self.ans('when_heard', llp_toy(), 'dog'), 1.0)
+        self.assertEqual(self.ans('when_heard', ava_toy(), 'speech'), 0.5)
+        self.assertEqual(self.ans('seen_at', llp_toy(), 5), 'cat')
+        self.assertNotIn('3', run_family('seen_at', llp_toy()))  # boundary at 3 s
+        self.assertEqual(self.ans('visible_ever', llp_toy(), 'car'), 'no')
+        self.assertEqual(self.ans('visible_ever', llp_toy(), 'dog'), 'yes')
+        self.assertEqual(self.ans('visible_ever', vgg_toy(), 'wind noise'), 'no')
+        self.assertEqual(self.ans('where_sounding', s4_toy('right'), None), 'right')
+        self.assertEqual(run_family('where_sounding', ava_toy()), {})  # two speakers: not asked
+
+    def test_depth2(self):
+        self.assertEqual(self.ans('seen_when_heard', llp_toy(), ('dog', 2)), 'cat')
+        self.assertEqual(self.ans('seen_when_heard', llp_toy(), ('dog', 1)), 'dog')
+        self.assertEqual(self.ans('heard_when_appears', llp_toy(), 'cat'), 'speech')
+        self.assertEqual(self.ans('heard_visible', llp_toy(), ('dog', 1)), 'yes')
+        self.assertEqual(self.ans('heard_visible', llp_toy(), ('dog', 2)), 'no')
+        self.assertEqual(self.ans('heard_visible', urbansas_toy(), ('*', 2)), 'no')
+        self.assertEqual(self.ans('source_at_t', ava_toy(), 5.0), 'right')
+        self.assertEqual(self.ans('source_at_t', ms3_toy(), 0.5), 'left')
+        self.assertEqual(self.ans('source_at_t', urbansas_toy(), 9.0), 'right')
+        self.assertEqual(self.ans('source_at_t', urbansas_toy(), 6.0), OFFSCREEN)
+        self.assertEqual(self.ans('cross_order', llp_toy(), ('car', 'cat')), 'after')
+        self.assertEqual(self.ans('cross_order', llp_toy(), ('speech', 'dog')), 'after')
+
+    def test_depth3(self):
+        self.assertEqual(self.ans('next_source_pos', ava_toy(), 'v0'), 'right')
+        self.assertEqual(self.ans('next_source_pos', ava_toy(), 'v1'), 'left')
+        tb = ava_toy()  # v0 speaks again at 3 s: the next *other* speaker is still v1
+        tb.events.append(Event('a9', 'A', 'speech', 3.0, 3.6, src='v0'))
+        self.assertEqual(self.ans('next_source_pos', tb, 'v0'), 'right')
+        self.assertEqual(self.ans('next_source_pos', urbansas_toy(), 'car'), OFFSCREEN)
+        self.assertEqual(self.ans('count_heard_not_seen', llp_toy(), 'class'), 2)  # car, speech
+        self.assertEqual(self.ans('count_heard_not_seen', urbansas_toy(), 'event'), 1)
+        self.assertEqual(self.ans('count_heard_not_seen', vgg_toy(), 'class'), 2)
+        self.assertEqual(self.ans('same_source_first_last', ava_toy(), None), 'yes')
+        # urbansas_toy without the off-screen sound: first = car (v1), last = bus (v2) -> 'no'
+        tb = urbansas_toy()
+        tb.events = [e for e in tb.events if e.id != 'a1']
+        self.assertEqual(self.ans('same_source_first_last', tb, None), 'no')
+
+    def test_every_family_has_a_toy_item(self):
+        hit = {f.name: 0 for f in FAMILIES}
+        for mk in ALL:
+            tb = mk()
+            for f in FAMILIES:
+                if tb.source in f.sources:
+                    hit[f.name] += len(run_family(f.name, tb))
+        self.assertEqual([k for k, v in hit.items() if v == 0], [])
+
+
+class TestNegatives(unittest.TestCase):
+    def test_one_step_broken(self):
+        """Every negative: steps before the broken one are identical, the broken step differs, the rest run on it,
+        and the answer is wrong under the scorer."""
+        rng = random.Random(0)
+        n_checked = Counter()
+        for mk in ALL:
+            tb = mk()
+            for f in FAMILIES:
+                if tb.source not in f.sources:
+                    continue
+                for key, (cand, val, trace, outs) in run_family(f.name, tb).items():
+                    for ntype, ov in f.negs(tb, cand, outs, rng):
+                        (i, _), = ov.items()
+                        try:
+                            v2, tr2, _ = execute(cand['program'], tb, ov)
+                        except Invalid:
+                            continue
+                        self.assertEqual([s['fact'] for s in tr2[:i]], [s['fact'] for s in trace[:i]])
+                        self.assertTrue(tr2[i]['broken'])
+                        self.assertNotEqual((tr2[i]['args'], tr2[i]['out']), (trace[i]['args'], trace[i]['out']))
+                        self.assertEqual(sum(s['broken'] for s in tr2), 1)
+                        self.assertEqual([s['op'] for s in tr2], [s['op'] for s in trace])
+                        w = answers.render(f.atype, v2, f.answer_stream)
+                        if answers.score(w, f.atype, val):  # not wrong under the scorer: must be filtered
+                            self.assertIsNone(generate.make_negative(tb, f, cand['program'], val, ntype, ov))
+                            continue
+                        n_checked[ntype] += 1
+        for t in ('wrong_stream', 'wrong_time', 'wrong_source', 'slip'):
+            self.assertGreater(n_checked[t], 0, t)
+
+    def test_generated_items(self):
+        tabs = [mk() for mk in ALL]
+        items, st = generate.generate(tabs, seed=0)
+        self.assertGreater(len(items), 10)
+        types = Counter()
+        for it in items:
+            for n in it['negatives']:
+                types[n['type']] += 1
+                if n['type'] == 'right_answer_wrong_chain':
+                    self.assertEqual(n['answer'], it['answer'])
+                    self.assertNotEqual(n['chain'], it['chain'])
+                    a = it['chain'].split('. ')
+                    b = n['chain'].split('. ')
+                    self.assertEqual(len(a), len(b))
+                    self.assertEqual(sum(x != y for x, y in zip(a, b)), 1)
+                else:
+                    self.assertFalse(answers.score(n['answer'], it['answer_type'], it['answer_value'],
+                                                   it['accepted_answers']))
+            self.assertLessEqual(it['chain_tokens'], generate.MAX_CHAIN_TOKENS)
+            self.assertTrue(it['chain'].endswith(f"Answer: {it['answer']}."))
+        self.assertIn('right_answer_wrong_chain', types)
+        self.assertIn('text_prior', types)
+        per = Counter((it['table_id'], it['family']) for it in items)
+        self.assertLessEqual(max(per.values()), 2)
+
+
+class TestScorer(unittest.TestCase):
+    def test_time(self):
+        self.assertTrue(answers.score('4 s', 'time', 3.0))
+        self.assertTrue(answers.score('Answer: 2.5 seconds.', 'time', 3.0))
+        self.assertFalse(answers.score('5', 'time', 3.0))
+        self.assertFalse(answers.score('soon', 'time', 3.0))
+
+    def test_count(self):
+        self.assertTrue(answers.score('two', 'count', 2))
+        self.assertTrue(answers.score('The answer: 2.', 'count', 2))
+        self.assertFalse(answers.score('3', 'count', 2))
+        self.assertFalse(answers.score('2.5', 'count', 2))
+
+    def test_position(self):
+        self.assertTrue(answers.score('the person on the left', 'position', 'left'))
+        self.assertTrue(answers.score('Center', 'position', 'centre'))
+        self.assertTrue(answers.score('off screen', 'position', OFFSCREEN))
+        self.assertFalse(answers.score('left or right', 'position', 'left'))
+
+    def test_class_yesno_order(self):
+        acc = answers.accepted('class', 'motorcycle', 'V')
+        self.assertTrue(answers.score('A motorcycle.', 'class', 'motorcycle', acc))
+        self.assertTrue(answers.score('motorbike', 'class', 'motorcycle', acc))
+        self.assertFalse(answers.score('a car', 'class', 'motorcycle', acc))
+        self.assertTrue(answers.score('Yes, it is.', 'yesno', 'yes'))
+        self.assertFalse(answers.score('no', 'yesno', 'yes'))
+        self.assertTrue(answers.score('before', 'order', 'before'))
+        self.assertFalse(answers.score('before and after', 'order', 'before'))
+        self.assertTrue(answers.score('The dog. Answer: a cat.', 'class', 'cat', answers.accepted('class', 'cat', 'V')))
+
+
+class TestBalance(unittest.TestCase):
+    def fake(self, n_yes, n_no, n_maybe=0, fam='heard_visible', atype='yesno'):
+        its = []
+        for v, n in (('yes', n_yes), ('no', n_no), ('maybe', n_maybe)):
+            its += [{'family': fam, 'source': 'llp', 'split': 'train', 'answer_type': atype, 'balance_key': v}
+                    for _ in range(n)]
+        return its
+
+    def test_uniform(self):
+        its = self.fake(10, 4)
+        rep = generate.balance(its)
+        kept = Counter(i['balance_key'] for i in its if i['kept'])
+        self.assertEqual(kept, Counter({'yes': 4, 'no': 4}))
+        self.assertEqual(rep['heard_visible|llp|train']['status'], 'ok')
+
+    def test_rare_value_and_ratio(self):
+        its = self.fake(20, 4, 2, fam='seen_at', atype='class')
+        generate.balance(its, ratio=1.5)
+        kept = Counter(i['balance_key'] for i in its if i['kept'])
+        self.assertEqual(kept, Counter({'yes': 6, 'no': 4}))
+        self.assertTrue(all(i['discard_reason'] == 'rare_value' for i in its if i['balance_key'] == 'maybe'))
+
+    def test_unbalanceable(self):
+        its = self.fake(40, 3)
+        rep = generate.balance(its, max_discard=0.8)
+        self.assertTrue(rep['heard_visible|llp|train']['status'].startswith('unbalanceable'))
+        self.assertFalse(any(i['kept'] for i in its))
+        its = self.fake(10, 0)
+        rep = generate.balance(its)
+        self.assertTrue(rep['heard_visible|llp|train']['status'].startswith('unbalanceable'))
+
+    def test_mc_letters(self):
+        its = [{'kept': True, 'question': 'q', 'answer': 'gold',
+                'negatives': [{'type': 'slip', 'answer': f'w{k}'} for k in range(3)]} for _ in range(400)]
+        for i in its:
+            i['mc'] = None
+        generate.add_mc(its, share=1.0, seed=0)
+        letters = Counter(i['mc']['gold'] for i in its)
+        self.assertEqual(letters, Counter({'A': 100, 'B': 100, 'C': 100, 'D': 100}))
+        for i in its:
+            self.assertEqual(i['mc']['options'][ord(i['mc']['gold']) - 65], 'gold')
+
+
+if __name__ == '__main__':
+    unittest.main()

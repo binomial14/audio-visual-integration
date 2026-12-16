@@ -1,0 +1,132 @@
+"""AV reasoning-data generator: command line.
+
+  python -I src/avgen/build.py tables --output_dir OUT [--sources llp,ava,...] [--n-per-split 100] [--seed 0]
+      -> OUT/tables/<source>.jsonl (one event table per line), OUT/tables/urbansas_split.json
+  python -I src/avgen/build.py items --output_dir OUT [--seed 0] [--mc-share 0.15]
+      -> OUT/items_all.jsonl (every valid item, with kept / discard_reason), OUT/items.jsonl (kept only),
+         OUT/gen_stats.json (candidates, failures per check, balance report, timings)
+  python -I src/avgen/build.py report --output_dir OUT [--samples-per 3]
+      -> OUT/stats.md, OUT/stats.json, OUT/samples.md
+Each step writes OUT/config_<step>.json. Data root: --data-root or $AV_DATA_ROOT.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from avgen import converters, generate, report  # noqa: E402
+from avgen.schema import Table  # noqa: E402
+
+SOURCES = ['llp', 'ava', 'avsbench_s4', 'avsbench_ms3', 'urbansas', 'vggsounder']
+
+
+def _git_rev() -> str:
+    try:
+        here = Path(__file__).resolve().parent
+        rev = subprocess.run(['git', '-C', str(here), 'rev-parse', '--short', 'HEAD'], capture_output=True,
+                             text=True).stdout.strip()
+        dirty = subprocess.run(['git', '-C', str(here), 'status', '--porcelain', '--', '.'], capture_output=True,
+                               text=True).stdout.strip()
+        return rev + ('-dirty' if dirty else '')
+    except OSError:
+        return 'unknown'
+
+
+def cmd_tables(a) -> None:
+    root = Path(a.data_root)
+    out = Path(a.output_dir) / 'tables'
+    out.mkdir(parents=True, exist_ok=True)
+    timing = {}
+    for s in a.sources.split(','):
+        t0 = time.time()
+        if s == 'urbansas':
+            tabs, loc_split = converters.urbansas(root, a.n_per_split, a.seed)
+            json.dump(loc_split, open(out / 'urbansas_split.json', 'w'), indent=1, sort_keys=True)
+        elif s == 'vggsounder':
+            tabs = converters.vggsounder(root, a.n_vggsounder, a.seed)
+        else:
+            tabs = getattr(converters, s)(root, a.n_per_split, a.seed)
+        with open(out / f'{s}.jsonl', 'w') as f:
+            for t in tabs:
+                f.write(json.dumps(t.to_json()) + '\n')
+        timing[s] = round(time.time() - t0, 2)
+        by = {}
+        for t in tabs:
+            by[t.split] = by.get(t.split, 0) + 1
+        print(f'{s}: {len(tabs)} tables {by} in {timing[s]} s', flush=True)
+    json.dump({**vars(a), 'git_rev': _git_rev(), 'seconds': timing}, open(Path(a.output_dir) / 'config_tables.json', 'w'),
+              indent=1)
+
+
+def load_tables(d: Path) -> list[Table]:
+    tabs = []
+    for p in sorted((d / 'tables').glob('*.jsonl')):
+        tabs += [Table.from_json(json.loads(line)) for line in open(p)]
+    return tabs
+
+
+def cmd_items(a) -> None:
+    d = Path(a.output_dir)
+    tabs = load_tables(d)
+    t0 = time.time()
+    items, st = generate.generate(tabs, seed=a.seed, per_clip=a.per_clip, max_neg=a.max_neg)
+    t1 = time.time()
+    st['balance'] = generate.balance(items, seed=a.seed, min_n=a.min_n, ratio=a.ratio, max_discard=a.max_discard)
+    generate.add_mc(items, share=a.mc_share, seed=a.seed)
+    t2 = time.time()
+    st['seconds'] = {'generate': round(t1 - t0, 2), 'balance_mc': round(t2 - t1, 2), 'n_tables': len(tabs)}
+    for it in items:
+        it.pop('_slots', None)
+        it.pop('_key', None)
+    with open(d / 'items_all.jsonl', 'w') as f, open(d / 'items.jsonl', 'w') as g:
+        for it in items:
+            line = json.dumps(it) + '\n'
+            f.write(line)
+            if it['kept']:
+                g.write(line)
+    json.dump(st, open(d / 'gen_stats.json', 'w'), indent=1)
+    json.dump({**vars(a), 'git_rev': _git_rev()}, open(d / 'config_items.json', 'w'), indent=1)
+    print(f'{len(tabs)} tables -> {len(items)} items, {sum(1 for i in items if i["kept"])} kept; '
+          f'generate {st["seconds"]["generate"]} s, balance+mc {st["seconds"]["balance_mc"]} s', flush=True)
+
+
+def cmd_report(a) -> None:
+    report.write(Path(a.output_dir), samples_per=a.samples_per, seed=a.seed)
+    print(f'wrote {a.output_dir}/stats.md, stats.json, samples.md', flush=True)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    for name in ('tables', 'items', 'report'):
+        p = sub.add_parser(name)
+        p.add_argument('--output_dir', required=True)
+        p.add_argument('--seed', type=int, default=0)
+        if name == 'tables':
+            p.add_argument('--data-root', default=os.environ.get('AV_DATA_ROOT'))
+            p.add_argument('--sources', default=','.join(SOURCES))
+            p.add_argument('--n-per-split', type=int, default=None, help='clips sampled per split and source (all if unset)')
+            p.add_argument('--n-vggsounder', type=int, default=None, help='VGGSounder clips (test only)')
+        if name == 'items':
+            p.add_argument('--per-clip', type=int, default=2, help='max items per family per clip')
+            p.add_argument('--max-neg', type=int, default=4, help='max negatives per item (plus right-answer-wrong-chain)')
+            p.add_argument('--min-n', type=int, default=3, help='balance: drop answer values with fewer items')
+            p.add_argument('--ratio', type=float, default=1.5, help='balance: cap per value = ratio x rarest value')
+            p.add_argument('--max-discard', type=float, default=0.85, help='balance: drop the group above this')
+            p.add_argument('--mc-share', type=float, default=0.15)
+        if name == 'report':
+            p.add_argument('--samples-per', type=int, default=3)
+    a = ap.parse_args()
+    if a.cmd == 'tables' and not a.data_root:
+        ap.error('set --data-root or AV_DATA_ROOT')
+    {'tables': cmd_tables, 'items': cmd_items, 'report': cmd_report}[a.cmd](a)
+
+
+if __name__ == '__main__':
+    main()
