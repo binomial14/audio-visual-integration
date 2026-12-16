@@ -10,6 +10,7 @@ The question text is never rewritten.
 
 Styles (official wording, where used):
   default    no official instruction
+  avbind     answer line of av-binding-diverse-v1's mcq_prompt (metadata.jsonl)
   fourball   answer line of the four-ball MCQ v3 handoff (dataset/mcq_protocol.json, mcq_questions.jsonl prompt)
   dave       question frame, "(A) ..." options and answer line of the DAVE dataset card's audio-visual alignment example
              (huggingface.co/datasets/gorjanradevski/dave, raw/README.md)
@@ -36,6 +37,8 @@ STYLES = {
     "default": {"head": None, "q": "{q}", "opts_header": None, "opt": "{L}. {o}", "answer": None},
     "fourball": {"head": None, "q": "{q}", "opts_header": None, "opt": "{L}. {o}",
                  "answer": "Reply with only one letter: {letters}."},
+    "avbind": {"head": None, "q": "{q}", "opts_header": None, "opt": "{L}. {o}",
+               "answer": "Reply with only the letter of the correct answer."},
     "dave": {"head": None, "q": "{q} Answer using one of the following options:", "opts_header": None,
              "opt": "({L}) {o}", "answer": "Answer only with the letter corresponding to the choice."},
     "dailyomni": {"head": ("Your task is to accurately answer multiple-choice questions based on the {media}.\n"

@@ -71,15 +71,15 @@ def item_labels(G: dict, frac: Fraction, subset: str) -> dict[tuple, dict]:
             continue
         n, solved, used = {}, {}, None
         for s, rs in per.items():
-            if subset == "cyclic":
+            if subset == "cyclic" and rs[0]["k"]:  # yes / no items have one order; nothing to subset
                 r0 = rs[0]
                 idx = cyclic_indices([tuple(r["order"]) for r in rs], r0["k"], r0["n_fixed"])
                 rs = [rs[j] for j in idx]
             n[s] = sum(r["correct"] for r in rs)
             used = len(rs)
             solved[s] = is_solved(n[s], len(rs), frac)
-        out[key] = {"n": n, "m": used, "solved": solved, "label": label(solved), "k": per["av"][0]["k"],
-                    "task_type": per["av"][0]["task_type"]}
+        out[key] = {"n": n, "m": used, "solved": solved, "label": label(solved), "k": per["av"][0]["k"] or 2,
+                    "task_type": per["av"][0]["task_type"], "cluster": per["av"][0].get("cluster")}
     return out
 
 
@@ -95,7 +95,8 @@ def with_either(L: dict) -> dict:
             if len(per) == len(models):
                 s = combine([per[m]["solved"] for m in models])
                 out[(b, "either", i)] = {"n": {}, "m": None, "solved": s, "label": label(s), "k": per[models[0]]["k"],
-                                         "task_type": per[models[0]]["task_type"]}
+                                         "task_type": per[models[0]]["task_type"],
+                                         "cluster": per[models[0]].get("cluster")}
     return out
 
 
@@ -135,7 +136,10 @@ def main() -> None:
     for (b, m, s), gs in sorted(by_bms.items()):
         rs = [r for g in gs for r in g]
         parsed = [r for r in rs if r["parsed_slot"] is not None]
-        agree = [r for r in parsed if r["k"] and max(range(r["k"]), key=lambda j: r["letter_p"][j]) == r["parsed_slot"]]
+        def lp_pick(r):  # first-step argmax as a slot, or "yes" / "no"
+            j = max(range(len(r["letter_p"])), key=lambda i: r["letter_p"][i])
+            return j if r["k"] else ("yes", "no")[j]
+        agree = [r for r in parsed if lp_pick(r) == r["parsed_slot"]]
         exp_a, exp_v = EXPECT_TOKENS[s]
         bad_tok = sum(1 for g in gs if (g[0]["n_aud"] > 0) != exp_a or (g[0]["n_vid"] > 0) != exp_v)
         secs = [g[0]["t_proc"] + g[0]["t_prefill"] + g[0]["t_orders"] for g in gs]
@@ -192,7 +196,7 @@ def main() -> None:
             cells[(b, "all", m)].append(v)
             cells[(b, v["task_type"], m)].append(v)
         for (b, tt, m), vs in sorted(cells.items()):
-            bs = bootstrap([v["label"] for v in vs], args.n_boot, args.seed)
+            bs = bootstrap([v["label"] for v in vs], args.n_boot, args.seed, [v.get("cluster") for v in vs])
             n_ord = next((v["m"] for v in vs if v["m"]), None)
             share_rows.append({"threshold": th, "bench": b, "task_type": tt, "model": m, "n": len(vs),
                                "luck_floor": luck_floor(n_ord, f, vs[0]["k"]) if n_ord else "",

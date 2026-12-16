@@ -4,8 +4,8 @@ Backend interface used by run.py (a new model = a new class with these members):
   name, model_id, revision           identification for the config
   run_group(texts, setting, media, max_new, reuse, order_batch, verify_tokens) -> (per-order list, group dict)
       texts: the user text of each option order (same item and setting); media: {"video": (T,C,H,W) uint8 tensor,
-      "audio": float32 waveform at 16 kHz, "vfps": float}. Per order: generated text, first-step letter
-      probabilities; group: token counts, timings, peak memory.
+      "audio": float32 waveform at 16 kHz, "vfps": float}; k = number of options, 0 for yes / no. Per order: generated
+      text, first-step letter probabilities (p(yes), p(no) for k = 0); group: token counts, timings, peak memory.
 
 Media reuse (reuse=True). All orders of one item and setting share a prefix: system turn, the media, the input line
 and the question. The full prompts are tokenized as plain text; their longest common token prefix marks the split,
@@ -19,10 +19,25 @@ reference; run.py --check-noreuse compares the two). verify_tokens: also run the
 and check that its ids equal prefix + suffix.
 
 Media layout: av = video with its own audio interleaved on one time axis (use_audio_in_video=True, the native layout);
-v = the same frames, no audio; a = the same waveform, no frames; t = no media. Frame resizing: Qwen2.5 keeps the
+v = the same frames, no audio; a = the same waveform, no frames; t = no media. Items whose audio is one or more separate
+files (media["audios"], e.g. AV-Odyssey) use the separate layout in av: the video, then one audio entry per file, no
+interleaving; a gets the audio entries alone. Frame resizing: Qwen2.5 keeps the
 448x252 frames (a multiple of its 28 px grid, do_resize=False); Qwen3 lets its processor resize them to its 32 px
 grid (as trials/media_mask/mm.py). The model loading follows the four-ball handoff adapters
-(src/models/qwen{25,3}_binding.py: the thinker alone, the checkpoint's thinker_config)."""
+(src/models/qwen{25,3}_binding.py: the thinker alone, the checkpoint's thinker_config).
+
+Audio length. Both processors pass audio through transformers' WhisperFeatureExtractor, which by default truncates to
+its n_samples = chunk_length x 16 kHz: Qwen3-Omni's preprocessor config sets no chunk_length, so the default 30 s
+applies (390 audio tokens); Qwen2.5-Omni's sets chunk_length 300 (and its processor forces padding to max_length, so
+every clip is padded to 300 s of features, later dropped by feature_attention_mask). Neither is a limit of the audio
+encoders, which work in fixed windows (n_window) over any length. Here the processor gets truncation=False and
+max_length = the waveform's length, so the whole waveform is used; audio_max_s > 0 cuts it to that many seconds
+first. The binding limit is the thinker's context: Qwen2.5 32,768 positions (~21 min of audio at 25 tokens/s with 16
+frames), Qwen3 65,536 (~80 min at ~13 tokens/s); a prompt longer than max_positions is refused with ValueError. Each
+group records audio_s_used (from feature_attention_mask, 100 feature frames per second).
+
+Memory: the order batch is capped so that its copies of the prefix KV cache fit in 70% of the free GPU memory
+(order_batch_used)."""
 from __future__ import annotations
 
 import copy
@@ -51,13 +66,14 @@ def _lcp(seqs: list[list[int]]) -> int:
 
 
 class QwenOmniHF:
-    def __init__(self, name: str, device_map: str = "gpu", max_letters: int = 5):
+    def __init__(self, name: str, device_map: str = "gpu", max_letters: int = 5, audio_max_s: float = 0.0):
         import torch
         import transformers
 
         self.torch = torch
         spec = MODELS[name]
         self.name, self.model_id, self.revision, self.resize = name, spec["model_id"], spec["revision"], spec["resize"]
+        self.audio_max_s = audio_max_s
         if device_map == "gpu":
             dm, extra = {"": 0}, {}
         else:  # fill the GPU to 85%, spill the rest to CPU RAM (as the four-ball runs)
@@ -82,18 +98,25 @@ class QwenOmniHF:
             assert len(a) == 1 and len(b) == 1, (L, a, b)
             self.letter_ids.append(a[0])
             self.space_ids.append(b[0])
+        self.yn_ids = [sorted({tok.encode(w, add_special_tokens=False)[0] for w in (v, v.capitalize(), " " + v,
+                                                                                    " " + v.capitalize())})
+                       for v in ("yes", "no")]
         # only the last position's logits are used: slice before lm_head (full-sequence logits of long prompts are GBs)
         self.model.lm_head.register_forward_pre_hook(lambda m, a: (a[0][:, -1:, :],) + tuple(a[1:]))
         self.device = next(p.device for p in self.model.parameters() if p.device.type == "cuda")
         self.versions = {"transformers": transformers.__version__, "torch": torch.__version__}
+        self.max_positions = int(cfg.thinker_config.text_config.max_position_embeddings)
+        self.sr = int(self.proc.feature_extractor.sampling_rate)
 
     # ------------------------------------------------------------------------------------------------ inputs
-    def render(self, user_text: str, setting: str) -> str:
+    def render(self, user_text: str, setting: str, n_sep: int = 0) -> str:
+        """n_sep > 0: the item's audio is n_sep separate files (not the video's track): one audio entry each, after
+        the video in av (separate layout, no interleaving)."""
         content = []
         if setting in ("av", "v"):
             content.append({"type": "video", "video": "clip.mp4"})
-        elif setting == "a":
-            content.append({"type": "audio", "audio": "clip.wav"})
+        if setting == "a" or (setting == "av" and n_sep):
+            content += [{"type": "audio", "audio": f"clip{j}.wav"} for j in range(max(1, n_sep))]
         content.append({"type": "text", "text": user_text})
         conv = [{"role": "system", "content": [{"type": "text", "text": SYSTEM}]}, {"role": "user", "content": content}]
         t = self.proc.apply_chat_template(conv, add_generation_prompt=True, tokenize=False)
@@ -101,14 +124,20 @@ class QwenOmniHF:
 
     def process(self, rendered: str, setting: str, media: dict | None) -> dict:
         kw = dict(text=[rendered], return_tensors="pt", padding=False)
+        sep = bool(media and media.get("audios"))
         if setting in ("av", "a"):
-            kw["audio"] = [media["audio"]]
+            audios = media["audios"] if sep else [media["audio"]]
+            if self.audio_max_s > 0:
+                audios = [a[: int(self.audio_max_s * self.sr)] for a in audios]
+            kw["audio"] = audios
+            # no truncation to the feature extractor's chunk_length (30 s Qwen3, 300 s Qwen2.5); see module docstring
+            kw["audio_kwargs"] = {"truncation": False, "max_length": max(len(a) for a in audios)}
         if setting in ("av", "v"):
             kw.update(videos=[media["video"]], fps=media["vfps"], do_sample_frames=False)
             if not self.resize:
                 kw["do_resize"] = False
         if setting != "t":
-            kw["use_audio_in_video"] = setting == "av"
+            kw["use_audio_in_video"] = setting == "av" and not sep
         return self.proc(**kw)
 
     def _place(self, inp: dict) -> dict:
@@ -122,8 +151,10 @@ class QwenOmniHF:
         positions. Returns per row: token ids, letter probabilities at step 1, letter mass."""
         torch = self.torch
         p = first_logits.float().softmax(-1)
-        pu, ps = p[:, self.letter_ids[:k]].double(), p[:, self.space_ids[:k]].double()
-        tot = pu + ps
+        if k == 0:  # yes / no: p over the yes and no tokens (with and without leading space / capital)
+            tot = torch.stack([p[:, ids].sum(-1) for ids in self.yn_ids], -1).double()
+        else:
+            tot = p[:, self.letter_ids[:k]].double() + p[:, self.space_ids[:k]].double()
         mass = tot.sum(-1)
         lp = tot / mass.clamp_min(1e-30).unsqueeze(-1)
         b = first_logits.shape[0]
@@ -157,14 +188,39 @@ class QwenOmniHF:
                         "first_token": self.tok.decode([t[0]]) if t else ""})
         return res
 
+    def _audio_s(self, inp: dict) -> float:
+        """Seconds of audio the processor kept (feature frames, 100 per second); 0 without audio."""
+        m = inp.get("feature_attention_mask")
+        return round(float(m.sum()) / 100.0, 2) if m is not None else 0.0
+
+    def _check_len(self, n: int) -> None:
+        if n > self.max_positions:
+            raise ValueError(f"prompt + answer of {n} tokens exceeds the context ({self.max_positions})")
+
+    def _cache_bytes(self, cache) -> int:
+        """Bytes of a DynamicCache (keys and values of every layer)."""
+        torch = self.torch
+        return sum(t.numel() * t.element_size() for t in self._cache_tensors(cache) if torch.is_tensor(t))
+
+    @staticmethod
+    def _cache_tensors(cache):
+        if hasattr(cache, "layers"):  # transformers >= 4.56
+            for layer in cache.layers:
+                yield getattr(layer, "keys", None)
+                yield getattr(layer, "values", None)
+        else:
+            yield from getattr(cache, "key_cache", [])
+            yield from getattr(cache, "value_cache", [])
+
     def run_group(self, texts: list[str], setting: str, media: dict | None, k: int, max_new: int, reuse: bool,
                   order_batch: int, verify_tokens: bool = False) -> tuple[list[dict], dict]:
         torch = self.torch
         dev = self.device
         sync = torch.cuda.synchronize
         torch.cuda.reset_peak_memory_stats()
-        rendered = [self.render(t, setting) for t in texts]
-        uav = setting == "av"
+        n_sep = len(media["audios"]) if media and media.get("audios") else 0
+        rendered = [self.render(t, setting, n_sep) for t in texts]
+        uav = setting == "av" and not n_sep
         res: list[dict | None] = [None] * len(texts)
         grp = {"setting": setting, "reuse": reuse}
         t0 = time.monotonic()
@@ -176,7 +232,8 @@ class QwenOmniHF:
                 ids = inp["input_ids"]
                 if i == 0:
                     grp.update(n_tok=int(ids.shape[1]), n_aud=int((ids[0] == self.aud_id).sum()),
-                               n_vid=int((ids[0] == self.vid_id).sum()))
+                               n_vid=int((ids[0] == self.vid_id).sum()), audio_s_used=self._audio_s(inp))
+                    self._check_len(int(ids.shape[1]) + max_new)
                 placed = self._place(inp)
                 sync()
                 b = time.monotonic()
@@ -201,7 +258,8 @@ class QwenOmniHF:
             P = len(ids0) - len(s0)
             prefix = inp["input_ids"][:, :P]
             grp.update(n_tok=len(ids0), n_prefix=P, n_aud=ids0.count(self.aud_id), n_vid=ids0.count(self.vid_id),
-                       n_suffix=sorted({len(s) for s in suffixes}))
+                       n_suffix=sorted({len(s) for s in suffixes}), audio_s_used=self._audio_s(inp))
+            self._check_len(len(ids0) + max_new)
             if verify_tokens:
                 ok = all(self.process(r, setting, media)["input_ids"][0].tolist() == ids0[:P] + s
                          for r, s in zip(rendered, suffixes))
@@ -217,14 +275,19 @@ class QwenOmniHF:
                 out = self.model(**placed, use_cache=True, use_audio_in_video=uav,
                                  cache_position=torch.arange(P, device=dev))
             pcache, deltas = out.past_key_values, self.model.rope_deltas.clone()
+            del out
             sync()
             t2 = time.monotonic()
+            free = torch.cuda.mem_get_info(dev)[0]
+            per_copy = self._cache_bytes(pcache) * (1 + (max(len(s) for s in suffixes) + max_new) / P)
+            ob = max(1, min(order_batch, int(0.7 * free / max(per_copy, 1))))
+            grp["order_batch_used"] = ob
             by_len: dict[int, list[int]] = {}
             for i, s in enumerate(suffixes):
                 by_len.setdefault(len(s), []).append(i)
             for S, idx in by_len.items():
-                for c in range(0, len(idx), order_batch):
-                    chunk = idx[c:c + order_batch]
+                for c in range(0, len(idx), ob):
+                    chunk = idx[c:c + ob]
                     b = len(chunk)
                     cache = copy.deepcopy(pcache)
                     if b > 1:

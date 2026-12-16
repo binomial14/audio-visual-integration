@@ -160,6 +160,12 @@ class TestLabels(unittest.TestCase):
         with self.assertRaises(ValueError):
             labels.parse_frac("3/2")
 
+    def test_cluster_bootstrap(self):
+        # two clusters of identical labels: any resample is all-A, all-B or half-half
+        b = labels.bootstrap(["A"] * 5 + ["V"] * 5, 300, 0, clusters=[1] * 5 + [2] * 5)
+        self.assertAlmostEqual(b["A"][0], 0.5)
+        self.assertEqual((b["A"][1], b["A"][2]), (0.0, 1.0))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

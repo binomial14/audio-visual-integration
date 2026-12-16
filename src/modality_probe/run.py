@@ -10,6 +10,7 @@ importing torch / transformers).
 
 Output in <output_dir>/<bench>/:
   items.jsonl      the selected items (with ffprobe duration); dropped.jsonl: items dropped and why
+                   (items_p<i>of<N>.jsonl / dropped_p<i>of<N>.jsonl per array part with --part / --nparts)
   rows_<tag>.jsonl one row per (item, setting, order): generated text, parsed answer, correctness, first-step letter
                    probabilities, token counts and the group's timings (summarize.py reads these)
 <output_dir>/config.json: the resolved configuration.
@@ -52,14 +53,20 @@ def load_items(bench: str, args) -> tuple[list[dict], list[dict]]:
                if ln.strip() and ln.split(None, 1)[0] == bench]
     if ids:
         pool = items_mod.select(allit, ids, 0, 0)
-    else:
+    elif args.limit:
         pool = list(allit)
         random.Random(args.sample_seed).shuffle(pool)
+    else:  # full run: this array part's items only (sorted by id, every nparts-th)
+        pool = sorted(allit, key=lambda it: it["id"])[args.part::args.nparts]
     kept, dropped = [], []
-    for it in pool:
+    infos = {}
+    if not args.limit:  # probe the part's clips on threads (ffprobe is I/O bound)
+        with ThreadPoolExecutor(8) as ex:
+            infos = dict(zip(range(len(pool)), ex.map(items_mod.probe_item, pool)))
+    for j, it in enumerate(pool):
         if args.limit and not ids and len(kept) >= args.limit:
             break
-        info = items_mod.probe_media(it["media"])
+        info = infos.get(j) or items_mod.probe_item(it)
         if not info["ok"]:
             dropped.append({"id": it["id"], **info})
         elif args.max_dur and info["dur"] > args.max_dur:
@@ -80,6 +87,14 @@ def decode_media(it: dict) -> dict:
     fr = it["frames"]
     n = frame_count(it["dur"], fr["fps"], 2) if "fps" in fr else fr["n"]
     frames, _, audio, dur, fps = decode_timed(it["media"], n, it["dur"] + 1.0, "start")
+    if it.get("audio_files"):  # separate audio files (not the video's own track): decoded whole, each on its own
+        from modality_probe.media import decode_audio
+        audios = [np.asarray(decode_audio(f, 7200.0), dtype=np.float32) for f in it["audio_files"]]
+        return {"video": torch.from_numpy(np.ascontiguousarray(frames)).permute(0, 3, 1, 2).contiguous(),
+                "audio": None, "audios": audios, "vfps": float(fps),
+                "meta": {"frames": int(frames.shape[0]), "audio_s": [round(len(a) / SR, 3) for a in audios],
+                         "rms": [round(float(np.sqrt(np.mean(a.astype(np.float64) ** 2))), 5) for a in audios],
+                         "t_decode": round(time.monotonic() - t0, 3)}}
     audio = np.asarray(audio, dtype=np.float32)
     rms = float(np.sqrt(np.mean(audio.astype(np.float64) ** 2))) if len(audio) else 0.0
     return {"video": torch.from_numpy(np.ascontiguousarray(frames)).permute(0, 3, 1, 2).contiguous(), "audio": audio,
@@ -117,7 +132,12 @@ def main() -> None:
     ap.add_argument("--no-reuse", action="store_true", help="run every order with its full prompt and media")
     ap.add_argument("--check-noreuse", type=int, default=0, help="items per benchmark rerun without reuse (cyclic)")
     ap.add_argument("--verify-tokens", action="store_true", help="check prefix + suffix ids against full prompts")
+    ap.add_argument("--audio-max-s", type=float, default=0.0,
+                    help="cut the audio to this many seconds (0 = the whole clip; the processors' own 30 s / 300 s "
+                         "truncation is always off, see qwen_omni_hf.py)")
     ap.add_argument("--device-map", choices=["gpu", "auto"], default="gpu")
+    ap.add_argument("--part", type=int, default=0, help="array task: items[part::nparts] (full runs, no --limit)")
+    ap.add_argument("--nparts", type=int, default=1)
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--nshards", type=int, default=1)
     ap.add_argument("--data-root", default=os.environ.get("AV_DATA_ROOT"))
@@ -138,18 +158,19 @@ def main() -> None:
         its, dropped = load_items(b, args)
         (out / b).mkdir(exist_ok=True)
         if args.shard == 0:
-            (out / b / "items.jsonl").write_text("".join(json.dumps(i) + "\n" for i in its))
-            (out / b / "dropped.jsonl").write_text("".join(json.dumps(d) + "\n" for d in dropped))
+            sfx = "" if args.nparts == 1 else f"_p{args.part}of{args.nparts}"
+            (out / b / f"items{sfx}.jsonl").write_text("".join(json.dumps(i) + "\n" for i in its))
+            (out / b / f"dropped{sfx}.jsonl").write_text("".join(json.dumps(d) + "\n" for d in dropped))
         print(f"{b}: {len(its)} items, {len(dropped)} dropped {[d['reason'] for d in dropped]}", flush=True)
         work[b] = its[args.shard::args.nshards]
 
     from modality_probe.qwen_omni_hf import QwenOmniHF
     t0 = time.monotonic()
-    be = QwenOmniHF(args.model, args.device_map)
+    be = QwenOmniHF(args.model, args.device_map, audio_max_s=args.audio_max_s)
     import torch
     gpu = torch.cuda.get_device_name(0)
     print(f"loaded {be.model_id}@{be.revision[:8]} in {time.monotonic() - t0:.0f}s on {gpu}", flush=True)
-    if args.shard == 0:
+    if args.shard == 0 and args.part == 0:
         cfg = {**{k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()}, "model_id": be.model_id,
                "revision": be.revision, **be.versions, "gpu": gpu, "decoding": "greedy",
                "letter_p": 'softmax over the vocabulary at the first answer step; p("X") + p(" X"), renormalised over '
@@ -157,8 +178,8 @@ def main() -> None:
                "media": "av interleaved (use_audio_in_video); v same frames no audio; a same audio no frames; t none"}
         (out / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
 
-    tag = f"{args.model}_s{args.shard}of{args.nshards}_{os.environ.get('SLURM_JOB_ID', 'local')}_" \
-          f"{os.environ.get('SLURM_RESTART_COUNT', '0')}"
+    tag = (f"{args.model}_p{args.part}of{args.nparts}_s{args.shard}of{args.nshards}_"
+           f"{os.environ.get('SLURM_JOB_ID', 'local')}_{os.environ.get('SLURM_RESTART_COUNT', '0')}")
     rng = random.Random(args.order_seed)
     passes = [(args.orders, not args.no_reuse, None)]
     if args.check_noreuse:
@@ -183,14 +204,24 @@ def main() -> None:
                 except Exception as e:  # noqa: BLE001  undecodable clip: log and move on
                     print(f"DECODE_FAIL {b} {it['id']}: {e!r}", flush=True)
                     continue
-                k = len(it["options"]) if it["fmt"] == "mc" else 2
+                k = len(it["options"]) if it["fmt"] == "mc" else 0  # 0: yes / no
                 orders = orders_for(order_spec, k, it["n_fixed"], rng) if it["fmt"] == "mc" else [()]
                 for s in settings:
                     if (args.model, it["id"], s, mode) in done:
                         continue
                     texts = [user_text(it, s, o) for o in orders]
-                    res, grp = be.run_group(texts, s, None if s == "t" else media, k, args.max_new, reuse,
-                                            args.order_batch, args.verify_tokens)
+                    try:
+                        res, grp = be.run_group(texts, s, None if s == "t" else media, k, args.max_new, reuse,
+                                                args.order_batch, args.verify_tokens)
+                    except (ValueError, torch.OutOfMemoryError) as e:  # too long for the context, or OOM: log, go on
+                        torch.cuda.empty_cache()
+                        fail = {"model": args.model, "bench": b, "item_id": it["id"], "setting": s, "mode": mode,
+                                "dur": it["dur"], "error": f"{type(e).__name__}: {str(e)[:300]}",
+                                "job": os.environ.get("SLURM_JOB_ID")}
+                        with open(folder / "failures.jsonl", "a") as ff:
+                            ff.write(json.dumps(fail) + "\n")
+                        print(f"GROUP_FAIL {b} {it['id']} {s} dur {it['dur']:.0f}s: {fail['error']}", flush=True)
+                        continue
                     rows = []
                     for oi, (o, r) in enumerate(zip(orders, res)):
                         if it["fmt"] == "mc":
@@ -203,6 +234,7 @@ def main() -> None:
                             picked = parse_yn(r["gen"])
                             slot, correct, gold_slot = picked, picked == it["gold"], None
                         row = {"model": args.model, "bench": b, "item_id": it["id"], "task_type": it["task_type"],
+                               "cluster": it.get("cluster"),
                                "setting": s, "mode": mode, "order_spec": order_spec, "reuse": reuse,
                                "order_idx": oi, "n_orders": len(orders), "order": list(o), "k": k,
                                "n_fixed": it["n_fixed"], "gold": it["gold"], "gold_slot": gold_slot,
@@ -218,7 +250,8 @@ def main() -> None:
                     os.fsync(fh.fileno())
                     acc = sum(x["correct"] for x in rows) / len(rows)
                     print(f"{b} {it['id']} {s}: acc {acc:.2f} parsed {sum(x['parsed_slot'] is not None for x in rows)}"
-                          f"/{len(rows)} tok {grp['n_tok']} aud {grp['n_aud']} vid {grp['n_vid']} "
+                          f"/{len(rows)} tok {grp['n_tok']} aud {grp['n_aud']} ({grp['audio_s_used']}s of "
+                          f"{it['dur']:.0f}s) vid {grp['n_vid']} ob {grp.get('order_batch_used')} "
                           f"t {grp['t_proc'] + grp['t_prefill'] + grp['t_orders']:.1f}s mem {grp['mem_peak_gb']}GB "
                           f"gen0 {res[0]['gen']!r}", flush=True)
             fh.close()

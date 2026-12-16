@@ -64,16 +64,26 @@ def shares(labels: list[str]) -> dict[str, float]:
     return {c: (sum(x == c for x in labels) / n if n else float("nan")) for c in LABELS}
 
 
-def bootstrap(labels: list[str], n_boot: int, seed: int) -> dict[str, tuple[float, float, float]]:
-    """Share of each label with a percentile 95% CI from resampling items with replacement."""
+def bootstrap(labels: list[str], n_boot: int, seed: int,
+              clusters: list | None = None) -> dict[str, tuple[float, float, float]]:
+    """Share of each label with a percentile 95% CI from resampling items with replacement; with clusters (one id per
+    item, e.g. a family of matched clips), whole clusters are resampled."""
     rng = random.Random(seed)
     n = len(labels)
     point = shares(labels)
     if n == 0:
         return {c: (float("nan"),) * 3 for c in LABELS}
+    groups: list[list[str]] = []
+    if clusters is not None and any(c is not None for c in clusters):
+        by: dict = {}
+        for lab, c in zip(labels, clusters):
+            by.setdefault(c, []).append(lab)
+        groups = list(by.values())
+    else:
+        groups = [[lab] for lab in labels]
     draws = {c: [] for c in LABELS}
     for _ in range(n_boot):
-        s = shares([labels[rng.randrange(n)] for _ in range(n)])
+        s = shares([lab for _ in range(len(groups)) for lab in groups[rng.randrange(len(groups))]])
         for c in LABELS:
             draws[c].append(s[c])
     out = {}
