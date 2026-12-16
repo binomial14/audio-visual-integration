@@ -202,6 +202,8 @@ def op_order(tb: Table, t1: float, t2: float) -> str:
 def op_same(tb: Table, a: Event | str, b: Event | str) -> str:
     if a == OFFSCREEN or b == OFFSCREEN:
         raise Invalid('link', 'off-screen source has no identity')
+    if any(x.cls == 'person' and x.pos is None for x in (a, b)):
+        raise Invalid('position', 'speaker without a stable position cannot be named in the chain')
     return 'yes' if a.id == b.id else 'no'
 
 
