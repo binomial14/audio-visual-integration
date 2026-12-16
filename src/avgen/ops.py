@@ -124,10 +124,10 @@ def op_position(tb: Table, ent: Event | str, t: float | None = None) -> str:
     """left / centre / right of a visible entity (at time t for moving ones), or OFFSCREEN."""
     if ent == OFFSCREEN:
         return OFFSCREEN
-    if ent.pos is not None:
+    if t is None or not ent.track:  # no queried time: the entity's stable position
+        if ent.pos is None:
+            raise Invalid('position', ent.id)
         return ent.pos
-    if t is None or not ent.track:
-        raise Invalid('position', ent.id)
     near = [cx for (ts, cx) in ent.track if abs(ts - t) <= 0.5]
     bins = {pos_bin(cx, POS_MARGIN) if cx is not None else None for cx in near}
     if len(bins) != 1 or None in bins:
@@ -155,10 +155,13 @@ def op_next_after(tb: Table, stream: str, t: float, cls: str = '*', min_after: f
     return e
 
 
-def op_exists(tb: Table, stream: str, cls: str) -> str:
+def op_exists(tb: Table, stream: str, cls: str, during: list | None = None) -> str:
+    """Is class cls ever in the stream (or during [a, b] if given)?"""
     if not tb.closed.get(stream):
         raise Invalid('open_world', stream)
     evs = [e for e in tb.stream(stream) if e.cls == cls]
+    if during is not None:
+        evs = [e for e in evs if e.start is not None and e.start < during[1] and during[0] < e.end]
     if any(not e.reliable for e in evs):
         raise Invalid('unreliable', cls)
     return 'yes' if evs else 'no'
@@ -275,7 +278,7 @@ def render(op: str, args: dict, out: Any, tb: Table) -> str:
             return 'So it is off-screen.'
         ent = args['ent']
         who = 'that person is' if isinstance(ent, Event) and ent.cls == 'person' else 'it is'
-        if args.get('t') is not None and isinstance(ent, Event) and ent.pos is None:
+        if args.get('t') is not None and isinstance(ent, Event) and ent.track:
             return f'At {fmt_t(args["t"])} s {who} {_where(out)} of the frame.'
         return f'{_cap(who)} {_where(out)} of the frame.'
     if op == 'next_after':
@@ -285,6 +288,9 @@ def render(op: str, args: dict, out: Any, tb: Table) -> str:
         return f'The next sound starts at {fmt_t(out.start)} s: {thing}.'
     if op == 'exists':
         what = _cap(vocab.seen(args['cls']))
+        if args.get('during') is not None:
+            a, b = (fmt_t(x) for x in args['during'])
+            return f'{what} is {"not " if out == "no" else ""}on screen between {a} and {b} s.'
         if out == 'no':
             return f'{what} is never on screen.'
         evs = timed(tb, 'V', args['cls'])

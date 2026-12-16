@@ -1,6 +1,9 @@
 """The 12 question families (plan-trainset-v3 §3b): each enumerates candidate programs on a clip, has 2-3 English
 templates and knows how to break one step of its program for each negative type (§3d).
 
+Sources per family (user decision 2026-12-16): Urbansas only in off-screen / position / count / order families;
+AVSBench S4 in none (almost every sounding object is centred; see the full-run report).
+
 depth 1 (grounding): when_heard, seen_at, visible_ever, where_sounding
 depth 2: seen_when_heard, heard_when_appears, heard_visible, source_at_t, cross_order
 depth 3: next_source_pos, count_heard_not_seen, same_source_first_last
@@ -141,7 +144,27 @@ def visible_ever_cands(tb):
 def visible_ever_negs(tb, cand, outs, rng):
     gold = outs[0]
     # answering "yes" because the thing is heard is the single-stream shortcut; "no" for a visible thing is a slip
-    return [('wrong_stream' if gold == 'no' else 'slip', {0: {'out': _flip(gold)}})]
+    n = [('wrong_stream' if gold == 'no' else 'slip', {0: {'out': _flip(gold)}})]
+    if gold == 'yes':  # looking at the wrong time: the longest stretch (>= 2 frame intervals) where it is not on screen
+        gap = _longest_absence(tb, cand['key'])
+        if gap is not None:
+            n.append(('wrong_time', {0: {'args': {'during': gap}}}))
+    return n
+
+
+def _longest_absence(tb, cls) -> list | None:
+    evs = timed(tb, 'V', cls)
+    if not evs:
+        return None
+    edges, t = [], 0.0
+    for e in evs:
+        if e.start > t:
+            edges.append([t, e.start])
+        t = max(t, e.end)
+    if t < tb.duration:
+        edges.append([t, tb.duration])
+    edges = [g for g in edges if g[1] - g[0] >= min_gap(tb)]
+    return max(edges, key=lambda g: (g[1] - g[0], -g[0])) if edges else None
 
 
 def where_sounding_cands(tb):
@@ -331,7 +354,7 @@ def next_source_pos_cands(tb):
                             'program': [S('nth', 'A', stream='A', cls='speech', k=1, src=p.id),
                                         S('next_after', 'A', stream='A', t='$0.end', min_after=0, exclude='$0.id',
                                           exclude_src='$0.src'),
-                                        S('source_of', 'V', ev='$1'), S('position', 'V', ent='$2')]})
+                                        S('source_of', 'V', ev='$1'), S('position', 'V', ent='$2', t='$1.start')]})
     else:
         for c in _sound_classes(tb):
             out.append({'slots': {'sound': vocab.heard(c)}, 'key': c,
@@ -349,7 +372,7 @@ def next_source_pos_negs(tb, cand, outs, rng):
         n.append(('wrong_time', {1: {'out': later[0]}}))
     elif cue.src != nxt.src:
         n.append(('wrong_time', {1: {'out': cue}}))  # takes the cue's own source as the next one
-    o = _other_entity(tb, None if tb.source == 'ava' else nxt.start, pos, src)
+    o = _other_entity(tb, nxt.start, pos, src)
     if o is not None:
         n.append(('wrong_source', {2: {'out': o}}))
     elif src != OFFSCREEN and tb.source == 'urbansas':
@@ -402,31 +425,30 @@ def same_source_negs(tb, cand, outs, rng):
 
 # ------------------------------------------------------------------------------------------------ registry
 FAMILIES: list[Family] = [
-    Family('when_heard', 1, 'time', None, ('llp', 'urbansas', 'ava'), {
+    Family('when_heard', 1, 'time', None, ('llp', 'ava'), {
         'default': ['When do you first hear {sound}?', 'At what time is {sound} first heard?',
                     'How many seconds into the clip do you first hear {sound}?'],
         'ava': ['When does a person on screen first start speaking?',
                 'At what time does someone on screen first speak?']},
         when_heard_cands, when_heard_negs),
-    Family('seen_at', 1, 'class', 'V', ('llp', 'urbansas'), {
-        'default': ['What is on screen at {t} s?', 'At {t} s, what can you see in the video?'],
-        'urbansas': ['Which kind of vehicle is on screen at {t} s?', 'At {t} s, what type of vehicle can you see?']},
+    Family('seen_at', 1, 'class', 'V', ('llp',), {
+        'default': ['What is on screen at {t} s?', 'At {t} s, what can you see in the video?']},
         seen_at_cands, seen_at_negs),
-    Family('visible_ever', 1, 'yesno', None, ('llp', 'urbansas', 'vggsounder'), {
+    Family('visible_ever', 1, 'yesno', None, ('llp', 'vggsounder'), {
         'default': ['You can hear {sound} in this clip. Is {seen} ever shown on screen?',
                     'Does {seen} appear on screen at any point in the clip?']},
         visible_ever_cands, visible_ever_negs),
-    Family('where_sounding', 1, 'position', None, ('avsbench_s4', 'avsbench_ms3', 'ava'), {
+    Family('where_sounding', 1, 'position', None, ('avsbench_ms3', 'ava'), {
         'default': ['Where in the frame is the thing making the sound: left, centre or right?',
                     'Which part of the frame does the sound come from: left, centre or right?'],
         'ava': ['Who is speaking in this clip: the person on the left, in the centre or on the right?',
                 'Where is the person who is talking: left, centre or right?']},
         where_sounding_cands, where_sounding_negs),
-    Family('seen_when_heard', 2, 'class', 'V', ('llp', 'urbansas'), {
+    Family('seen_when_heard', 2, 'class', 'V', ('llp',), {
         'default': ['What is on screen when you hear {sound} for the {ord} time?',
                     'When {sound} is heard for the {ord} time, what can you see?']},
         seen_when_heard_cands, seen_when_heard_negs, seen_when_heard_prior),
-    Family('heard_when_appears', 2, 'class', 'A', ('llp', 'urbansas'), {
+    Family('heard_when_appears', 2, 'class', 'A', ('llp',), {
         'default': ['What do you hear when {seen} first appears on screen?',
                     'At the moment {seen} first comes into view, what sound can you hear?']},
         heard_when_appears_cands, heard_when_appears_negs, heard_when_appears_prior),
@@ -463,11 +485,9 @@ FAMILIES: list[Family] = [
         'urbansas': ['How many of the vehicle sounds you hear come from vehicles that are not on screen?',
                      'How many times do you hear a vehicle that you cannot see while you hear it?']},
         count_cands, count_negs),
-    Family('same_source_first_last', 3, 'yesno', None, ('ava', 'urbansas'), {
+    Family('same_source_first_last', 3, 'yesno', None, ('ava',), {
         'ava': ['Is the person who speaks first also the person who speaks last?',
-                'Does the same person speak both first and last in this clip?'],
-        'urbansas': ['Is the vehicle you hear first the same vehicle you hear last?',
-                     'Do the first and the last vehicle sounds come from the same vehicle?']},
+                'Does the same person speak both first and last in this clip?']},
         same_source_cands, same_source_negs),
 ]
 BY_NAME = {f.name: f for f in FAMILIES}

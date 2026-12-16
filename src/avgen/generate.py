@@ -9,6 +9,7 @@ import math
 import random
 import re
 from collections import Counter, defaultdict
+from dataclasses import replace
 
 from . import answers
 from .families import FAMILIES, Family
@@ -64,20 +65,35 @@ def make_negative(tb: Table, fam: Family, program: list, gold, ntype: str, ov: d
             'broken': _override_desc(ov)}
 
 
+NO_SWAP = {'speech', 'person', 'sounding object', 'vehicle'}  # single-class streams: a class swap is meaningless
+
+
 def right_answer_wrong_chain(tb: Table, program: list, outs: list, trace: list, gold_ans: str,
-                             rng: random.Random) -> dict | None:
-    """Same answer, one hallucinated fact: a step before the last states a wrong end time."""
-    steps = [i for i, o in enumerate(outs[:-1]) if isinstance(o, Event) and o.start is not None]
-    rng.shuffle(steps)
-    for i in steps:
-        sh = shifted(outs[i], tb.duration, min_gap(tb), rng)
-        if sh is None:
+                             rng: random.Random, alt_classes: dict | None = None) -> dict | None:
+    """Same answer, one hallucinated fact in a step before the last: either a wrong end time, or a wrong class
+    (another class of the same stream from this clip, else from the source's vocabulary). Kind chosen at random
+    among those possible."""
+    gold_chain = chain_text(trace, gold_ans)
+    opts = []
+    for i, o in enumerate(outs[:-1]):
+        if not isinstance(o, Event):
             continue
+        if o.start is not None:
+            sh = shifted(o, tb.duration, min_gap(tb), rng)
+            if sh is not None:
+                opts.append(('end_time', i, sh))
+        if o.cls not in NO_SWAP:
+            pool = sorted({e.cls for e in tb.stream(o.stream)} - {o.cls, *NO_SWAP})
+            pool = pool or sorted(set((alt_classes or {}).get((tb.source, o.stream), ())) - {o.cls, *NO_SWAP})
+            if pool:
+                opts.append(('class', i, replace(o, cls=rng.choice(pool))))
+    rng.shuffle(opts)
+    for kind, i, sh in opts:
         _, tr, _ = execute(program, tb, {i: {'shown': sh}})
         ch = chain_text(tr, gold_ans)
-        if ch != chain_text(trace, gold_ans):
+        if ch != gold_chain:
             return {'type': 'right_answer_wrong_chain', 'answer': gold_ans, 'value': None, 'chain': ch,
-                    'broken': {'step': i, 'shown': jsonable(sh)}}
+                    'broken': {'step': i, 'kind': kind, 'shown': jsonable(sh)}}
     return None
 
 
@@ -87,6 +103,10 @@ def generate(tables: list[Table], seed: int = 0, per_clip: int = 2, max_neg: int
     per (source, family, check)."""
     rng = random.Random(seed)
     fams = families or FAMILIES
+    alt = defaultdict(set)  # (source, stream) -> classes seen anywhere in that source
+    for tb in tables:
+        for e in tb.events:
+            alt[(tb.source, e.stream)].add(e.cls)
     items: list[dict] = []
     cnt = defaultdict(Counter)   # (source, family) -> {'cands', 'valid', 'picked'}
     fails = Counter()            # (source, family, check)
@@ -123,13 +143,16 @@ def generate(tables: list[Table], seed: int = 0, per_clip: int = 2, max_neg: int
                     picked.append(v)
             cnt[(tb.source, fam.name)]['picked'] += len(picked)
             for j, (cand, val, trace, outs, ans, chain) in enumerate(picked):
-                items.append(_item(tb, fam, cand, val, trace, outs, ans, chain, j, rng, max_neg))
+                items.append(_item(tb, fam, cand, val, trace, outs, ans, chain, j, rng, max_neg, alt))
     add_text_prior(items, {t.id: t for t in tables}, fams, max_neg)
     return items, {'counts': {f'{s}|{f}': dict(c) for (s, f), c in cnt.items()},
                    'fails': {f'{s}|{f}|{c}': n for (s, f, c), n in fails.items()}}
 
 
-def _item(tb, fam, cand, val, trace, outs, ans, chain, j, rng, max_neg) -> dict:
+CUE_FAMILIES = ('seen_when_heard', 'heard_when_appears')  # the cue's class can itself be the answer
+
+
+def _item(tb, fam, cand, val, trace, outs, ans, chain, j, rng, max_neg, alt=None) -> dict:
     tmpl_list = fam.templates.get(tb.source, fam.templates.get('default'))
     ti = rng.randrange(len(tmpl_list))
     q = tmpl_list[ti].format(**cand['slots'])
@@ -140,7 +163,7 @@ def _item(tb, fam, cand, val, trace, outs, ans, chain, j, rng, max_neg) -> dict:
         if n and n['chain'] not in seen_chains and len(negs) < max_neg:
             seen_chains.add(n['chain'])
             negs.append(n)
-    rawc = right_answer_wrong_chain(tb, cand['program'], outs, trace, ans, rng)
+    rawc = right_answer_wrong_chain(tb, cand['program'], outs, trace, ans, rng, alt)
     seq, seq_s, both = stream_info(trace)
     return {
         'id': f'{tb.id}#{fam.name}#{j}', 'source': tb.source, 'split': tb.split, 'clip': tb.clip,
@@ -154,6 +177,7 @@ def _item(tb, fam, cand, val, trace, outs, ans, chain, j, rng, max_neg) -> dict:
         'mc': None, 'program': cand['program'], 'program_str': program_str(cand['program']),
         'trace': trace, 'facts': event_facts(outs), 'table_id': tb.id,
         'balance_key': balance_key(fam.atype, val), 'kept': None, 'discard_reason': None,
+        'cue_match': (cand['program'][0]['args'].get('cls') == val) if fam.name in CUE_FAMILIES else None,
         '_slots': cand['slots'], '_key': jsonable(cand['key']),
     }
 
@@ -194,10 +218,13 @@ def _unhash(v):
 
 
 def balance(items: list[dict], seed: int = 0, min_n: int = 3, ratio: float = 1.5,
-            max_discard: float = 0.85) -> dict:
+            max_discard: float = 0.85, cue_cap: bool = True) -> dict:
     """Rejection sampling per (family, source, split): answer values seen fewer than min_n times are dropped; every
     other value is kept at most ceil(ratio * rarest) times (ratio 1 for yes/no and before/after). A group that would
     discard more than max_discard of its items, or has fewer than 2 values left, is dropped (not kept biased).
+    cue_cap: in families where the cue's class can be the answer (CUE_FAMILIES), the kept items whose answer equals
+    the cue class are capped at 1/(number of kept answer values) of the group (excess -> 'cue_match_cap'); otherwise
+    "the thing you hear is the thing you see" would answer them from the question text.
     Sets item['kept'] and item['discard_reason']; returns a per-group report."""
     rng = random.Random(seed)
     groups = defaultdict(list)
@@ -232,7 +259,20 @@ def balance(items: list[dict], seed: int = 0, min_n: int = 3, ratio: float = 1.5
                     it['kept'], it['discard_reason'] = True, None
                 else:
                     it['kept'], it['discard_reason'] = False, 'over_cap'
+        cue = None
+        if cue_cap and status == 'ok' and g[0] in CUE_FAMILIES:
+            kept = [it for it in its if it['kept']]
+            n_vals = len({it['balance_key'] for it in kept})
+            match = [it for it in kept if it['cue_match']]
+            other = len(kept) - len(match)
+            allow = math.floor(other / (n_vals - 1)) if n_vals > 1 else 0  # match / (match + other) <= 1 / n_vals
+            rng.shuffle(match)
+            for it in match[allow:]:
+                it['kept'], it['discard_reason'] = False, 'cue_match_cap'
+            cue = {'kept_before': len(kept), 'cue_match_before': len(match), 'n_values': n_vals,
+                   'cue_match_after': min(allow, len(match)), 'kept_after': other + min(allow, len(match))}
         report['|'.join(g)] = {'n_in': len(its), 'n_kept': sum(1 for it in its if it['kept']), 'status': status,
+                               'cue_cap': cue,
                                'values_in': {k: len(v) for k, v in sorted(by.items())},
                                'values_kept': {k: sum(1 for it in v if it['kept']) for k, v in sorted(by.items())}}
     return report

@@ -5,10 +5,10 @@ code for the av-integration project), extended with positions, links and splits.
 
 Source    | heard (A)                         | seen (V)                                | link A -> V             | split
 LLP       | per-second audio events, 25 cls   | per-second visual events, 25 cls        | same class, >=80% overlap; none -> off-screen | val -> train, test -> test
-AVA-AS    | speech runs of each face (SPEAKING_AUDIBLE, >= 0.5 s) | faces (>= 60% of the window), stable left/centre/right | the speaking face | train movies -> train, val movies -> test
+AVA-AS    | speech runs of each face (SPEAKING_AUDIBLE, >= 0.5 s) | faces (>= 60% of a 15 s window; every speaking face >= 80%), name position if >= 70% of frames in one third, track for position at t | the speaking face | train movies -> train, val movies -> test
 AVSBench S4 | the category, whole clip        | the sounding object's mask: position (train: frame 1 only) | the object | train -> train, test -> test (val unused)
-AVSBench MS3 | 'a sound', whole clip (class not labelled) | binary mask per second: position when one blob | the mask | train -> train, test -> test (val unused)
-Urbansas  | vehicle events incl. off-screen   | vehicle tracks (2 fps boxes), position per frame | same class, unique overlapping track (heuristic) | held-out locations -> test (split_urbansas)
+AVSBench MS3 | 'a sound', whole clip (class not labelled) | binary mask per second; clips kept only if every mask is one blob | the mask | train -> train, test -> test (val unused)
+Urbansas  | vehicle events incl. off-screen   | vehicle tracks (2 fps boxes), position per frame | unique same-class track visible at the sound start (heuristic) | held-out locations -> test (split_urbansas)
 VGGSounder | labels with modality A or AV (no times) | labels with modality V or AV        | AV -> same label; A -> off-screen | test only
 """
 from __future__ import annotations
@@ -78,61 +78,96 @@ def llp(root: Path, n_per_split: int | None = None, seed: int = 0) -> list[Table
 
 
 # ------------------------------------------------------------------------------------------------ AVA-ActiveSpeaker
-def ava(root: Path, n_per_split: int | None = None, seed: int = 0, win: float = 10.0, present: float = 0.6) -> list[Table]:
-    """Windows = the clips already cut to <root>/ava_activespeaker/clips/<movie>_<start>.mp4 (10 s)."""
+SKIPPED: dict = {}  # per-source counts of clips/windows skipped by a converter filter (written to config_tables.json)
+
+
+def _ava_movies(root: Path) -> dict[str, tuple[str, Path, Path]]:
+    """movie id -> (split, annotation csv, source video)."""
     d = root / 'ava_activespeaker'
-    movie_split = {}
+    vids = {p.name.split('.')[0]: p for p in (d / 'videos').iterdir() if not p.name.endswith('.part')}
+    out = {}
     for sub, sp in (('ava_activespeaker_train_v1.0', 'train'), ('ava_activespeaker_test_v1.0', 'val')):
         for c in (d / 'ann' / sub).glob('*-activespeaker.csv'):
-            movie_split[c.name.replace('-activespeaker.csv', '')] = (sp, c)
-    wins = defaultdict(list)
-    for p in (d / 'clips').glob('*.mp4'):
-        mid, _, st = p.stem.rpartition('_')
-        if mid in movie_split:
-            wins[movie_split[mid][0]].append((mid, float(st), p))
-    rng = random.Random(seed)
-    out = []
-    for sp in ('train', 'val'):
-        chosen = _sample(wins[sp], n_per_split, rng)
-        by_movie = defaultdict(list)
-        for w in chosen:
-            by_movie[w[0]].append(w)
-        for mid, ws in sorted(by_movie.items()):
-            rows = defaultdict(list)
-            for r in csv.reader(open(movie_split[mid][1])):
-                rows[r[7]].append((float(r[1]), *map(float, r[2:6]), r[6]))
-            for _, w0, path in ws:
-                t = _ava_window(mid, w0, win, rows, present)
-                if t is not None:
-                    t.split, t.src_split = ('train' if sp == 'train' else 'test'), sp
-                    t.media = {'video': str(path), 'audio': None}
-                    out.append(t)
+            mid = c.name.replace('-activespeaker.csv', '')
+            if mid in vids:
+                out[mid] = (sp, c, vids[mid])
     return out
 
 
-def _ava_window(mid, w0, win, rows, present) -> Table | None:
+def _ava_rows(csv_path: Path) -> dict[str, list]:
+    rows = defaultdict(list)  # entity -> [(t, x1, y1, x2, y2, label)]
+    for r in csv.reader(open(csv_path)):
+        rows[r[7]].append((float(r[1]), *map(float, r[2:6]), r[6]))
+    return rows
+
+
+def ava_windows(root: Path, win: float = 15.0, present: float = 0.6, speaker_present: float = 0.8) -> list[Table]:
+    """Non-overlapping windows of `win` s over each movie's annotated span, kept only if every face that speaks
+    (SPEAKING_AUDIBLE) in the window is visible in >= speaker_present of the window's annotated frames, and there is
+    at least one speech run >= 0.5 s. Faces visible >= `present` of the window (speaking or not) are V entities.
+    Media paths are filled in by ava()."""
+    out, skipped = [], defaultdict(int)
+    for mid, (sp, c, video) in sorted(_ava_movies(root).items()):
+        rows = _ava_rows(c)
+        ts_all = sorted({x[0] for v in rows.values() for x in v})
+        if not ts_all:
+            continue
+        w = ts_all[0]
+        while w + win <= ts_all[-1] + 0.05:
+            t = _ava_window(mid, w, win, rows, present, speaker_present, skipped)
+            if t is not None:
+                t.split, t.src_split = ('train' if sp == 'train' else 'test'), sp
+                t.meta['src_video'] = str(video)
+                out.append(t)
+            w = round(w + win, 2)
+    SKIPPED['ava_windows'] = dict(skipped)
+    return out
+
+
+def ava(root: Path, n_per_split: int | None = None, seed: int = 0, clips_dir: Path | None = None,
+        win: float = 15.0, speaker_present: float = 0.8) -> list[Table]:
+    """Windows from ava_windows() whose clip has been cut to clips_dir/<clip>.mp4 (build.py cut-ava)."""
+    if clips_dir is None:
+        raise ValueError('ava needs --ava-clips (cut the windows first with build.py cut-ava)')
+    tabs = ava_windows(root, win, speaker_present=speaker_present)
+    have = [t for t in tabs if (Path(clips_dir) / f'{t.clip}.mp4').exists()]
+    SKIPPED['ava_no_clip'] = len(tabs) - len(have)
+    rng = random.Random(seed)
+    out = []
+    for sp in ('train', 'test'):
+        pool = {t.clip: t for t in have if t.split == sp}
+        for clip in _sample(list(pool), n_per_split, rng):
+            t = pool[clip]
+            t.media = {'video': str(Path(clips_dir) / f'{clip}.mp4'), 'audio': None}
+            out.append(t)
+    return out
+
+
+def _ava_window(mid, w0, win, rows, present, speaker_present, skipped) -> Table | None:
     grid = sorted({x[0] for v in rows.values() for x in v if w0 <= x[0] < w0 + win})
     if not grid:
+        skipped['no_faces'] += 1
         return None
-    V, A, notes = [], [], []
     ents = sorted((e, [x for x in v if w0 <= x[0] < w0 + win]) for e, v in rows.items())
     ents = [(e, vv) for e, vv in ents if vv]
+    for e, vv in ents:
+        if any(x[5] == 'SPEAKING_AUDIBLE' for x in vv) and len(vv) < speaker_present * len(grid):
+            skipped['speaker_not_present'] += 1
+            return None
+    V, A = [], []
     j = 0
     for e, vv in ents:
         if len(vv) < present * len(grid):
-            if any(x[5] == 'SPEAKING_AUDIBLE' for x in vv):
-                notes.append(f'speech from a face visible < {present:.0%} of the window dropped ({e})')
             continue
         cxs = [(x[1] + x[3]) / 2 for x in vv]
         bins = [pos_bin(c, POS_MARGIN) for c in cxs]
         top = max(set(bins), key=bins.count)
-        pos = top if top is not None and bins.count(top) >= 0.9 * len(bins) else None
+        pos = top if top is not None and bins.count(top) >= 0.7 * len(bins) else None  # used to name the person
         vid = f'v{j}'
         j += 1
         V.append(Event(vid, 'V', 'person', round(vv[0][0] - w0, 2), round(vv[-1][0] - w0, 2), pos=pos,
-                       track=[[round(x[0] - w0, 2), round(c, 3)] for x, c in zip(vv[::6], cxs[::6])], note=e))
-        cur = None
-        segs = []
+                       track=[[round(x[0] - w0, 2), round(c, 3)] for x, c in zip(vv[::3], cxs[::3])], note=e))
+        cur, segs = None, []
         for x in vv:
             if x[5] == 'SPEAKING_AUDIBLE':
                 if cur and x[0] - cur[1] <= 0.2:
@@ -143,18 +178,46 @@ def _ava_window(mid, w0, win, rows, present) -> Table | None:
                     cur = [x[0], x[0]]
         if cur:
             segs.append(cur)
-        for s0, s1 in segs:
-            if s1 - s0 >= 0.5:
-                A.append((round(s0 - w0, 2), round(s1 - w0, 2), vid))
-    A = [Event(f'a{i}', 'A', 'speech', a, b, src=v) for i, (a, b, v) in enumerate(sorted(A))]
-    if len(V) < 1:
+        A += [(round(s0 - w0, 2), round(s1 - w0, 2), vid) for s0, s1 in segs if s1 - s0 >= 0.5]
+    if not A:
+        skipped['no_speech_run'] += 1
         return None
-    # off-screen speech is not annotated, so A is never closed; speech_complete = no on-screen speaker was dropped
-    meta = {'movie': mid, 'window': [w0, w0 + win], 'speech_complete': not notes}
-    if notes:
-        meta['notes'] = notes
-    return Table(f'ava/{mid}_{w0:.2f}', 'ava', '', '', f'{mid}_{w0:.2f}', {}, win, A + V,
-                 {'A': False, 'V': False}, meta)
+    A = [Event(f'a{i}', 'A', 'speech', a, b, src=v) for i, (a, b, v) in enumerate(sorted(A))]
+    # off-screen speech is not annotated, so A is never closed; every on-screen speaker is present by construction
+    clip = f'{mid}_{w0:.2f}_w{win:g}'
+    return Table(f'ava/{clip}', 'ava', '', '', clip, {}, win, A + V, {'A': False, 'V': False},
+                 {'movie': mid, 'window': [w0, round(w0 + win, 2)], 'speech_complete': True})
+
+
+def cut_ava(tables: list[Table], clips_dir: Path, ffmpeg: str, workers: int = 8) -> dict:
+    """Cut each window's clip from its source movie (360p, 25 fps, H.264; 16 kHz mono AAC). Existing clips are
+    skipped, so a rerun resumes."""
+    from concurrent.futures import ProcessPoolExecutor
+    clips_dir = Path(clips_dir)
+    clips_dir.mkdir(parents=True, exist_ok=True)
+    jobs = [(t.meta['src_video'], t.meta['window'][0], t.duration, str(clips_dir / f'{t.clip}.mp4'), ffmpeg)
+            for t in tables]
+    with ProcessPoolExecutor(workers) as ex:
+        res = list(ex.map(_cut_one, jobs, chunksize=4))
+    return {'ok': res.count('ok'), 'skip': res.count('skip'), 'fail': sum(r.startswith('fail') for r in res),
+            'fail_examples': [r for r in res if r.startswith('fail')][:5]}
+
+
+def _cut_one(job) -> str:
+    import subprocess
+    src, start, dur, dst, ffmpeg = job
+    dst = Path(dst)
+    if dst.exists() and dst.stat().st_size > 0:
+        return 'skip'
+    tmp = dst.with_suffix('.tmp.mp4')
+    cmd = [ffmpeg, '-v', 'error', '-y', '-ss', f'{start:.3f}', '-i', src, '-t', f'{dur:.3f}', '-vf', 'scale=-2:360',
+           '-r', '25', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-c:a', 'aac', '-ar', '16000', '-ac', '1',
+           str(tmp)]
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode != 0:
+        return f'fail {dst.name}: {p.stderr[-200:]}'
+    tmp.rename(dst)
+    return 'ok'
 
 
 # ------------------------------------------------------------------------------------------------ AVSBench
@@ -211,11 +274,15 @@ def avsbench_ms3(root: Path, n_per_split: int | None = None, seed: int = 0) -> l
     for sp in ('train', 'test'):
         vids = [r['video_id'] for r in meta if r['split'] == sp and (base / 'ms3_data' / 'raw_videos' / f"{r['video_id']}.mp4").exists()]
         for vid in _sample(vids, n_per_split, rng):
-            track = []
+            track, infos = [], []
             for k in range(1, 6):
                 png = base / 'ms3_data' / 'gt_masks' / sp / vid / f'{vid}_{k}.png'
                 i = _mask_info(png) if png.exists() else None
+                infos.append(i)
                 track.append([k - 0.5, round(i['cx'], 3) if i and i['blobs'] == 1 else None])
+            if any(i is None or i['blobs'] != 1 for i in infos):  # only clips whose every mask is a single blob
+                SKIPPED['avsbench_ms3_not_single_blob'] = SKIPPED.get('avsbench_ms3_not_single_blob', 0) + 1
+                continue
             bins = {pos_bin(cx, POS_MARGIN) if cx is not None else None for _, cx in track}
             pos = bins.pop() if len(bins) == 1 else None
             v = Event('v0', 'V', 'sounding object', 0.0, 5.0, pos=pos, track=track,
@@ -290,14 +357,14 @@ def urbansas(root: Path, n_per_split: int | None = None, seed: int = 0) -> tuple
                 a, b = float(r['start']), float(r['end'])
                 if c == 'vehicle':
                     src = OFFSCREEN
-                else:  # heuristic link: the unique track of the same class covering >= 50% of the sound
-                    m = [v for v in V if v.cls == c and _overlap(a, b, v.start, v.end) >= 0.5 * max(b - a, 0.5)]
+                else:  # heuristic link: the unique track of the same class that is visible when the sound starts
+                    m = [v for v in V if v.cls == c and v.start <= a < v.end]
                     src = m[0].id if len(m) == 1 else None
                 A.append(Event(f'a{i}', 'A', c, a, b, src=src, reliable=r['non_identifiable_vehicle_sound'] in ('0', 'False'),
                                note='non-identifiable vehicle sound' if r['non_identifiable_vehicle_sound'] not in ('0', 'False') else None))
             out.append(Table(f'urbansas/{fn}', 'urbansas', sp, f'location:{clip_loc[fn]}', fn,
                              {'video': str(videos[fn]), 'audio': str(d / 'audio' / f'{fn}.wav')}, 10.0, A + V,
-                             {'A': True, 'V': True}, {**clip_meta[fn], 'link': 'heuristic: unique same-class track overlapping >= 50%'}))
+                             {'A': True, 'V': True}, {**clip_meta[fn], 'link': 'heuristic: unique same-class track visible at the sound start'}))
     return out, loc_split
 
 

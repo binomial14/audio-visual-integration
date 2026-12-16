@@ -63,7 +63,13 @@ def vgg_toy() -> Table:
                  {'A': True, 'V': True})
 
 
-ALL = [llp_toy, ava_toy, urbansas_toy, s4_toy, ms3_toy, vgg_toy]
+def ms3_static_toy() -> Table:
+    tb = s4_toy('right')
+    tb.id, tb.source = 'avsbench_ms3/static', 'avsbench_ms3'
+    return tb
+
+
+ALL = [llp_toy, ava_toy, urbansas_toy, s4_toy, ms3_toy, ms3_static_toy, vgg_toy]
 
 
 def run_family(name: str, tb: Table) -> dict:
@@ -313,6 +319,65 @@ class TestBalance(unittest.TestCase):
         self.assertEqual(letters, Counter({'A': 100, 'B': 100, 'C': 100, 'D': 100}))
         for i in its:
             self.assertEqual(i['mc']['options'][ord(i['mc']['gold']) - 65], 'gold')
+
+
+class TestScalingChanges(unittest.TestCase):
+    def test_cue_cap(self):
+        # 3 answer values; 12 of 18 kept items answer with the cue class -> at most 1/3 may
+        its = []
+        for k, (v, cue) in enumerate([('dog', True)] * 12 + [('cat', False)] * 3 + [('car', False)] * 3):
+            its.append({'family': 'seen_when_heard', 'source': 'llp', 'split': 'train', 'answer_type': 'class',
+                        'balance_key': v, 'cue_match': cue})
+        rep = generate.balance(its, ratio=100)
+        kept = [i for i in its if i['kept']]
+        self.assertEqual(sum(i['cue_match'] for i in kept), 3)
+        self.assertLessEqual(sum(i['cue_match'] for i in kept) / len(kept), 1 / 3 + 1e-9)
+        self.assertEqual(rep['seen_when_heard|llp|train']['cue_cap']['cue_match_before'], 12)
+        self.assertTrue(any(i['discard_reason'] == 'cue_match_cap' for i in its))
+
+    def test_cue_match_flag(self):
+        items, _ = generate.generate([llp_toy()], seed=0)
+        swh = [i for i in items if i['family'] == 'seen_when_heard']
+        self.assertTrue(swh)
+        for i in swh:
+            self.assertEqual(i['cue_match'], i['program'][0]['args']['cls'] == i['answer_value'])
+
+    def test_rawc_class_swap(self):
+        tb = llp_toy()
+        c = [c for c in BY_NAME['seen_when_heard'].cands(tb) if c['key'] == ('dog', 2)][0]
+        val, trace, outs = execute(c['program'], tb)
+        kinds = set()
+        for seed in range(20):
+            r = generate.right_answer_wrong_chain(tb, c['program'], outs, trace, 'a cat', random.Random(seed))
+            kinds.add(r['broken']['kind'])
+            self.assertEqual(r['answer'], 'a cat')
+            self.assertEqual(sum(x != y for x, y in zip(r['chain'].split('. '), generate.chain_text(trace, 'a cat').split('. '))), 1)
+        self.assertEqual(kinds, {'end_time', 'class'})
+
+    def test_visible_ever_wrong_time(self):
+        tb = llp_toy()
+        c = [c for c in BY_NAME['visible_ever'].cands(tb) if c['key'] == 'dog'][0]
+        val, trace, outs = execute(c['program'], tb)
+        negs = dict(BY_NAME['visible_ever'].negs(tb, c, outs, random.Random(0)))
+        self.assertIn('wrong_time', negs)
+        v2, tr2, _ = execute(c['program'], tb, negs['wrong_time'])
+        self.assertEqual(v2, 'no')
+        self.assertEqual(tr2[0]['fact'], 'A dog is not on screen between 3 and 10 s.')
+
+    def test_position_at_t_uses_track(self):
+        tb = ava_toy()
+        tb.get('v1').track = [[t / 4, 0.85 if t < 20 else 0.5] for t in range(40)]  # right, then centre after 5 s
+        self.assertEqual(op_position(tb, tb.get('v1'), 4.0), 'right')
+        self.assertEqual(op_position(tb, tb.get('v1'), 8.0), 'centre')
+        self.assertEqual(op_position(tb, tb.get('v1')), 'right')  # no time: the naming position
+
+    def test_vgg_phrases(self):
+        from avgen import vocab
+        self.assertEqual(vocab.heard('bee, wasp, etc. buzzing'), 'a bee buzzing')
+        self.assertEqual(vocab.heard('male speech, man speaking'), 'a man speaking')
+        self.assertEqual(vocab.seen('playing violin, fiddle'), 'someone playing a violin')
+        self.assertEqual(vocab.heard('sea waves'), 'sea waves')
+        self.assertIn('fiddle', vocab.synonyms('playing violin, fiddle'))
 
 
 if __name__ == '__main__':

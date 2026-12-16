@@ -86,6 +86,15 @@ def write(d: Path, samples_per: int = 3, seed: int = 0) -> None:
     md += [_md_table(['family', 'source', 'split', 'valid', 'kept', 'status', 'answer values'], rows), '']
     md += ['Groups that could not be balanced (dropped): ' + (', '.join(unbal) if unbal else 'none'), '']
     out['unbalanceable'] = unbal
+    cue_rows = [[g.split('|')[0], g.split('|')[1], g.split('|')[2], r['cue_cap']['n_values'],
+                 f"{r['cue_cap']['cue_match_before']}/{r['cue_cap']['kept_before']}",
+                 f"{r['cue_cap']['cue_match_after']}/{r['cue_cap']['kept_after']}"]
+                for g, r in st['balance'].items() if r.get('cue_cap')]
+    if cue_rows:
+        md += ['Cue-equals-answer cap (answer = the class named in the question; capped at 1 / number of answer values):',
+               '', _md_table(['family', 'source', 'split', 'answer values', 'cue = answer before cap',
+                              'after cap'], cue_rows), '']
+    out['cue_cap'] = {g: r['cue_cap'] for g, r in st['balance'].items() if r.get('cue_cap')}
 
     # 4. streams, chains, negatives
     md += ['## 4. Streams, chain length, negatives (kept items)', '']
@@ -98,7 +107,8 @@ def write(d: Path, samples_per: int = 3, seed: int = 0) -> None:
         seqs = Counter(i['stream_seq'] for i in its)
         toks = sorted(i['chain_tokens'] for i in its)
         nn = Counter(len([n for n in i['negatives'] if n['type'] != 'right_answer_wrong_chain']) for i in its)
-        types = Counter(n['type'] for i in its for n in i['negatives'])
+        types = Counter(n['type'] + (f"/{n['broken'].get('kind')}" if n['type'] == 'right_answer_wrong_chain' else '')
+                        for i in its for n in i['negatives'])
         rows.append([f, len(its), f"{sum(i['uses_both'] for i in its) / len(its):.0%}",
                      ', '.join(f'{k} {v}' for k, v in seqs.most_common(3)),
                      f'{sum(toks) / len(toks):.1f} / {toks[len(toks) // 2]} / {toks[-1]}',
@@ -111,6 +121,10 @@ def write(d: Path, samples_per: int = 3, seed: int = 0) -> None:
     md += [f'Kept items using both streams: {both:.1%}. Token count = words + punctuation (regex), not a model '
            'tokenizer.', '']
     out['uses_both'] = both
+    zero = Counter(i['family'] for i in kept if not [n for n in i['negatives'] if n['type'] != 'right_answer_wrong_chain'])
+    md += [f"Kept items with no wrong-answer negative: {sum(zero.values())} "
+           f"({', '.join(f'{k} {v}' for k, v in zero.most_common()) or 'none'}).", '']
+    out['no_wrong_negative'] = dict(zero)
 
     # 5. MC letters
     letters = Counter(i['mc']['gold'] for i in kept if i['mc'])

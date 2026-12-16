@@ -5,6 +5,8 @@ the id itself as both phrases and as the only synonym. Phrases were written for 
 """
 from __future__ import annotations
 
+import re
+
 # id -> (heard phrase, seen phrase, extra synonyms)
 CLASSES: dict[str, tuple[str, str, list[str]]] = {
     # LLP / AVVP (25 classes)
@@ -80,18 +82,68 @@ def s4_class(cat: str) -> str:
     return S4.get(c, c)
 
 
+# VGGSounder: short phrases for frequent labels (keyed by the label's first comma-separated part); other labels fall
+# back to _auto(): first part (or "X ... etc. <verb>" -> "X <verb>") as the heard phrase, head noun as the seen phrase.
+VGG = {
+    'male speech': ('a man speaking', 'a man speaking'), 'female speech': ('a woman speaking', 'a woman speaking'),
+    'child speech': ('a child speaking', 'a child speaking'), 'wind noise': ('wind noise', 'wind blowing things around'),
+    'bird chirping': ('a bird chirping', 'a bird'), 'people crowd': ('a crowd', 'a crowd'),
+    'bird squawking': ('a bird squawking', 'a bird'), 'engine accelerating': ('an engine revving', 'a vehicle'),
+    'splashing water': ('water splashing', 'splashing water'), 'people giggling': ('people giggling', 'people giggling'),
+    'people cheering': ('people cheering', 'a cheering crowd'), 'people screaming': ('people screaming', 'people screaming'),
+    'car passing by': ('a car passing by', 'a car'), 'dog bow-wow': ('a dog barking', 'a dog'),
+    'dog barking': ('a dog barking', 'a dog'), 'sloshing water': ('water sloshing', 'sloshing water'),
+    'male singing': ('a man singing', 'a man singing'), 'female singing': ('a woman singing', 'a woman singing'),
+    'wind rustling leaves': ('wind rustling leaves', 'leaves moving in the wind'),
+    'people belly laughing': ('people laughing', 'people laughing'), 'people clapping': ('clapping', 'people clapping'),
+    'people eating': ('people eating', 'people eating'), 'sea waves': ('sea waves', 'the sea'),
+    'orchestra': ('an orchestra', 'an orchestra'), 'railroad car': ('a train', 'a train'),
+    'cricket chirping': ('crickets chirping', 'a cricket'), 'bird wings flapping': ('wings flapping', 'a bird flapping its wings'),
+    'people babbling': ('people babbling', 'people talking'), 'car engine idling': ('a car engine idling', 'a car'),
+    'baby laughter': ('a baby laughing', 'a baby laughing'), 'lip smacking': ('lip smacking', 'someone smacking their lips'),
+    'cattle mooing': ('cattle mooing', 'cattle'), 'people sniggering': ('people sniggering', 'people sniggering'),
+    'train wheels squealing': ('train wheels squealing', 'a train'), 'children shouting': ('children shouting', 'children'),
+    'underwater bubbling': ('underwater bubbling', 'an underwater scene'), 'people whispering': ('people whispering', 'people whispering'),
+    'vehicle horn': ('a vehicle horn', 'a vehicle'),
+}
+
+
+def _clean(label: str) -> str:
+    if 'etc.' in label:
+        first, tail = label.split(',')[0].strip(), label.split('etc.')[-1].strip()
+        return f'{first} {tail}'.strip()
+    return label.split(',')[0].strip()
+
+
+def _auto(cls: str) -> tuple[str, str, list[str]]:
+    base = _clean(cls)
+    if base in VGG:
+        h, s = VGG[base]
+    elif base.startswith('playing '):
+        inst = base[len('playing '):]
+        h, s = _article(inst), 'someone playing ' + _article(inst)
+    else:
+        words = base.split()
+        head = ' '.join(w for w in words if not w.endswith('ing')) or base
+        h, s = _article(base), _article(head)
+    parts = [x.strip() for x in re.split(r',|etc\.', cls) if x.strip()]
+    return h, s, [base] + parts
+
+
+def _entry(cls: str) -> tuple[str, str, list[str]]:
+    return CLASSES[cls] if cls in CLASSES else _auto(cls)
+
+
 def heard(cls: str) -> str:
-    return CLASSES[cls][0] if cls in CLASSES else _article(cls)
+    return _entry(cls)[0]
 
 
 def seen(cls: str) -> str:
-    return CLASSES[cls][1] if cls in CLASSES else _article(cls)
+    return _entry(cls)[1]
 
 
 def synonyms(cls: str) -> list[str]:
-    if cls not in CLASSES:
-        return [cls]
-    h, s, extra = CLASSES[cls]
+    h, s, extra = _entry(cls)
     out = []
     for x in [cls, h, s, *extra]:
         if x not in out:
@@ -100,5 +152,7 @@ def synonyms(cls: str) -> list[str]:
 
 
 def _article(x: str) -> str:
-    return x if x.split(' ')[0] in ('a', 'an', 'the', 'people', 'someone') else (
-        ('an ' if x[:1] in 'aeiou' else 'a ') + x)
+    w = x.split(' ')
+    if w[0] in ('a', 'an', 'the', 'people', 'someone', 'children') or (w[-1].endswith('s') and not w[-1].endswith('ss')):
+        return x  # already determined, or plural
+    return ('an ' if x[:1] in 'aeiou' else 'a ') + x
