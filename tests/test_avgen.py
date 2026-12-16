@@ -380,5 +380,30 @@ class TestScalingChanges(unittest.TestCase):
         self.assertIn('fiddle', vocab.synonyms('playing violin, fiddle'))
 
 
+class TestSplits(unittest.TestCase):
+    def test_groups_and_fraction(self):
+        from avgen import splits
+        tabs = []
+        for i in range(2000):
+            yt = f'{i:011d}'
+            for src in ('llp', 'vggsounder'):
+                tb = vgg_toy()
+                tb.source, tb.clip, tb.id = src, f'{yt}_000010', f'{src}/{yt}'
+                tabs.append(tb)
+        for m in range(30):
+            for w in range(10):
+                tb = ava_toy()
+                tb.clip, tb.meta = f'm{m}_{w}', {'movie': f'm{m}', 'speech_complete': True}
+                tabs.append(tb)
+        sp = splits.assign(tabs, frac=0.2, seed=0)
+        by_yt = {}
+        for tb in tabs:
+            k = splits.group_key(tb)
+            self.assertEqual(by_yt.setdefault(k, tb.split), tb.split)  # one decision per video / movie
+        self.assertAlmostEqual(sp['stats']['llp']['test_frac'], 0.2, delta=0.03)
+        self.assertEqual(sp['stats']['llp']['test'], sp['stats']['vggsounder']['test'])
+        self.assertEqual(sp['stats']['ava']['test'], 60)  # 6 whole movies of 10 windows
+
+
 if __name__ == '__main__':
     unittest.main()

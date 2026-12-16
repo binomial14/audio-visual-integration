@@ -387,3 +387,38 @@ def vggsounder(root: Path, n: int | None = None, seed: int = 0) -> list[Table]:
                          {'video': str(vdir / f'{vid}.mp4'), 'audio': None}, 10.0, A + V,
                          {'A': True, 'V': True}, flags[vid]))
     return out
+
+
+# ------------------------------------------------------------------------------------------------ UnAV-100
+def unav100(root: Path, n_per_split: int | None = None, seed: int = 0) -> list[Table]:
+    """UnAV-100 (Geng et al., CVPR 2023): untrimmed VGGSound videos with dense audio-visual events (class, start, end).
+    Each labelled event is heard AND seen over its interval, so it becomes an A event linked to a V event of the same
+    class and interval. Sounds that are only heard or things only seen are not labelled: both streams are open-world
+    (no absence questions), and there are no positions. Videos missing on disk are counted in SKIPPED."""
+    import pandas as pd
+    d = root / 'unav100'
+    vids = {}
+    for p in (d / 'extracted').rglob('*'):
+        if p.suffix.lower() in ('.mp4', '.mkv', '.webm') and not p.name.startswith('._'):
+            vids[p.stem] = p
+    rng = random.Random(seed)
+    out, missing = [], 0
+    for sp, fn in (('train', 'train'), ('val', 'validation'), ('test', 'test')):
+        df = pd.read_parquet(d / 'raw' / 'hf' / 'data' / f'{fn}.parquet')
+        groups = {k: g for k, g in df.groupby('video_id')}
+        have = [k for k in groups if k in vids]
+        missing += len(groups) - len(have)
+        for vid in _sample(have, n_per_split, rng):
+            g = groups[vid].sort_values(['timestamp'], key=lambda c: c.map(lambda x: x[0]))
+            ev = []
+            for i, r in enumerate(g.itertuples()):
+                a, b = float(r.timestamp[0]), float(r.timestamp[1])
+                c = r.event_label.strip().lower()
+                ev.append(Event(f'v{i}', 'V', c, a, b))
+                ev.append(Event(f'a{i}', 'A', c, a, b, src=f'v{i}'))
+            out.append(Table(f'unav100/{vid}', 'unav100', sp, sp, vid, {'video': str(vids[vid]), 'audio': None},
+                             float(g.duration.iloc[0]), ev, {'A': False, 'V': False},
+                             {'labels': 'audio-visual events only (heard and seen together)'}))
+    SKIPPED['unav100_missing_video'] = missing
+    return out
+

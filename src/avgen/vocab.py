@@ -153,6 +153,7 @@ def synonyms(cls: str) -> list[str]:
 
 def _article(x: str) -> str:
     w = x.split(' ')
-    if w[0] in ('a', 'an', 'the', 'people', 'someone', 'children') or (w[-1].endswith('s') and not w[-1].endswith('ss')):
+    if w[0] in ('a', 'an', 'the', 'people', 'someone', 'children') or w[0].endswith('ing') or (
+            w[-1].endswith('s') and not w[-1].endswith('ss')):
         return x  # already determined, or plural
     return ('an ' if x[:1] in 'aeiou' else 'a ') + x

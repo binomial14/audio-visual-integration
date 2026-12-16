@@ -46,6 +46,18 @@ def write(d: Path, samples_per: int = 3, seed: int = 0) -> None:
     by_depth = Counter(i['depth'] for i in kept)
     md += ['Kept by depth: ' + ', '.join(f'depth {k}: {v} ({v / max(len(kept), 1):.0%})' for k, v in sorted(by_depth.items())),
            '', 'Kept by split: ' + ', '.join(f'{k}: {v}' for k, v in sorted(Counter(i['split'] for i in kept).items())), '']
+    sd = Counter((i['split'], i['depth']) for i in kept)
+    rows = []
+    for sp in sorted({i['split'] for i in kept}):
+        tot = sum(v for (a, _), v in sd.items() if a == sp)
+        rows.append([sp] + [f"{sd[(sp, d)]} ({sd[(sp, d)] / max(tot, 1):.0%})" for d in (1, 2, 3)] + [tot,
+                    f"{sum(sd[(sp, d)] for d in (2, 3)) / max(tot, 1):.0%}"])
+    md += ['Kept items by our split (train / held-out test) x depth:', '',
+           _md_table(['split', 'depth 1', 'depth 2', 'depth 3', 'total', 'depth >= 2'], rows), '']
+    ss = Counter((i['source'], i['split']) for i in kept)
+    md += ['Kept items by source x split: ' + '; '.join(
+        f"{s}: train {ss[(s, 'train')]}, test {ss[(s, 'test')]}" for s in sources), '']
+    out['split_depth'] = {f'{a}|{b}': v for (a, b), v in sd.items()}
     out['items'] = {f'{s}|{f}': {'kept': cnt_k[(s, f)], 'valid': cnt_v[(s, f)]} for (s, f) in cnt_v}
 
     # 2. funnel and failures per validity check

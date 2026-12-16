@@ -425,14 +425,16 @@ def same_source_negs(tb, cand, outs, rng):
 
 # ------------------------------------------------------------------------------------------------ registry
 FAMILIES: list[Family] = [
-    Family('when_heard', 1, 'time', None, ('llp', 'ava'), {
+    Family('when_heard', 1, 'time', None, ('llp', 'ava', 'unav100'), {
         'default': ['When do you first hear {sound}?', 'At what time is {sound} first heard?',
                     'How many seconds into the clip do you first hear {sound}?'],
         'ava': ['When does a person on screen first start speaking?',
-                'At what time does someone on screen first speak?']},
+                'At what time does someone on screen first speak?'],
+        'unav100': ['When does {sound} first begin in the video?', 'At what time do you first hear {sound}?']},
         when_heard_cands, when_heard_negs),
-    Family('seen_at', 1, 'class', 'V', ('llp',), {
-        'default': ['What is on screen at {t} s?', 'At {t} s, what can you see in the video?']},
+    Family('seen_at', 1, 'class', 'V', ('llp', 'unav100'), {
+        'default': ['What is on screen at {t} s?', 'At {t} s, what can you see in the video?'],
+        'unav100': ['At {t} s, what on screen is making a sound?', 'What can you both see and hear at {t} s?']},
         seen_at_cands, seen_at_negs),
     Family('visible_ever', 1, 'yesno', None, ('llp', 'vggsounder'), {
         'default': ['You can hear {sound} in this clip. Is {seen} ever shown on screen?',
@@ -444,11 +446,11 @@ FAMILIES: list[Family] = [
         'ava': ['Who is speaking in this clip: the person on the left, in the centre or on the right?',
                 'Where is the person who is talking: left, centre or right?']},
         where_sounding_cands, where_sounding_negs),
-    Family('seen_when_heard', 2, 'class', 'V', ('llp',), {
+    Family('seen_when_heard', 2, 'class', 'V', ('llp', 'unav100'), {
         'default': ['What is on screen when you hear {sound} for the {ord} time?',
                     'When {sound} is heard for the {ord} time, what can you see?']},
         seen_when_heard_cands, seen_when_heard_negs, seen_when_heard_prior),
-    Family('heard_when_appears', 2, 'class', 'A', ('llp',), {
+    Family('heard_when_appears', 2, 'class', 'A', ('llp', 'unav100'), {
         'default': ['What do you hear when {seen} first appears on screen?',
                     'At the moment {seen} first comes into view, what sound can you hear?']},
         heard_when_appears_cands, heard_when_appears_negs, heard_when_appears_prior),
@@ -465,7 +467,7 @@ FAMILIES: list[Family] = [
         'urbansas': ['At {t} s, where is the vehicle you hear: left, centre, right, or off-screen?',
                      'Where is the vehicle making the sound at {t} s: left, centre, right, or off-screen?']},
         source_at_t_cands, source_at_t_negs),
-    Family('cross_order', 2, 'order', None, ('llp', 'urbansas'), {
+    Family('cross_order', 2, 'order', None, ('llp', 'urbansas', 'unav100'), {
         'default': ['Do you first hear {sound_x} before or after {seen_y} first appears on screen?',
                     'Relative to when {seen_y} first appears on screen, is {sound_x} first heard before or after?']},
         cross_order_cands, cross_order_negs),

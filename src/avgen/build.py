@@ -3,7 +3,8 @@
   python -I src/avgen/build.py cut-ava --output_dir OUT --ava-clips DIR [--workers 16] [--ffmpeg PATH]
       -> cuts every AVA window (ava_windows, 15 s) to DIR/<movie>_<start>.mp4; skips existing clips (resumable)
   python -I src/avgen/build.py tables --output_dir OUT --ava-clips DIR [--sources llp,ava,...] [--n-per-split 100]
-      -> OUT/tables/<source>.jsonl (one event table per line), OUT/tables/urbansas_split.json
+      -> OUT/tables/<source>.jsonl (one event table per line), OUT/tables/split.json (our held-out split by
+         video / movie / location, splits.py; the dataset's own split is kept in each table's src_split)
   python -I src/avgen/build.py items --output_dir OUT [--seed 0] [--mc-share 0.15]
       -> OUT/items_all.jsonl (every valid item, with kept / discard_reason), OUT/items.jsonl (kept only),
          OUT/gen_stats.json (candidates, failures per check, balance report, timings)
@@ -22,10 +23,10 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from avgen import converters, generate, report  # noqa: E402
+from avgen import converters, generate, report, splits  # noqa: E402
 from avgen.schema import Table  # noqa: E402
 
-SOURCES = ['llp', 'ava', 'avsbench_ms3', 'urbansas', 'vggsounder']  # avsbench_s4 has a converter but no family
+SOURCES = ['llp', 'ava', 'avsbench_ms3', 'urbansas', 'vggsounder', 'unav100']  # avsbench_s4: converter, no family
 
 
 def _git_rev() -> str:
@@ -44,29 +45,34 @@ def cmd_tables(a) -> None:
     root = Path(a.data_root)
     out = Path(a.output_dir) / 'tables'
     out.mkdir(parents=True, exist_ok=True)
-    timing = {}
+    timing, per = {}, {}
     for s in a.sources.split(','):
         t0 = time.time()
         if s == 'ava':
             tabs = converters.ava(root, a.n_per_split, a.seed, clips_dir=a.ava_clips, win=a.ava_win,
                                   speaker_present=a.ava_speaker_present)
         elif s == 'urbansas':
-            tabs, loc_split = converters.urbansas(root, a.n_per_split, a.seed)
-            json.dump(loc_split, open(out / 'urbansas_split.json', 'w'), indent=1, sort_keys=True)
+            tabs, _ = converters.urbansas(root, a.n_per_split, a.seed)
         elif s == 'vggsounder':
             tabs = converters.vggsounder(root, a.n_vggsounder, a.seed)
         else:
             tabs = getattr(converters, s)(root, a.n_per_split, a.seed)
+        per[s] = tabs
+        timing[s] = round(time.time() - t0, 2)
+    # our own held-out split over the pooled clips (splits.py); the dataset's split stays in src_split
+    sp = splits.assign([t for tabs in per.values() for t in tabs], frac=a.test_frac, seed=a.seed)
+    json.dump(sp, open(out / 'split.json', 'w'), indent=1)
+    for s, tabs in per.items():
         with open(out / f'{s}.jsonl', 'w') as f:
             for t in tabs:
                 f.write(json.dumps(t.to_json()) + '\n')
-        timing[s] = round(time.time() - t0, 2)
         by = {}
         for t in tabs:
-            by[t.split] = by.get(t.split, 0) + 1
+            by[f'{t.src_split.split(":")[0]}->{t.split}'] = by.get(f'{t.src_split.split(":")[0]}->{t.split}', 0) + 1
         print(f'{s}: {len(tabs)} tables {by} in {timing[s]} s', flush=True)
-    json.dump({**vars(a), 'git_rev': _git_rev(), 'seconds': timing, 'skipped': converters.SKIPPED},
-              open(Path(a.output_dir) / 'config_tables.json', 'w'), indent=1)
+    json.dump({**vars(a), 'git_rev': _git_rev(), 'seconds': timing, 'skipped': converters.SKIPPED,
+               'split_stats': sp['stats']}, open(Path(a.output_dir) / 'config_tables.json', 'w'), indent=1)
+    print('held-out split:', json.dumps(sp['stats']), flush=True)
     print('skipped by converter filters:', json.dumps(converters.SKIPPED), flush=True)
 
 
@@ -142,7 +148,8 @@ def main() -> None:
         if name == 'tables':
             p.add_argument('--sources', default=','.join(SOURCES))
             p.add_argument('--n-per-split', type=int, default=None, help='clips sampled per split and source (all if unset)')
-            p.add_argument('--n-vggsounder', type=int, default=None, help='VGGSounder clips (test only)')
+            p.add_argument('--n-vggsounder', type=int, default=None, help='VGGSounder clips')
+            p.add_argument('--test-frac', type=float, default=0.2, help='held-out share per source (by group)')
         if name == 'items':
             p.add_argument('--per-clip', type=int, default=2, help='max items per family per clip')
             p.add_argument('--max-neg', type=int, default=4, help='max negatives per item (plus right-answer-wrong-chain)')
