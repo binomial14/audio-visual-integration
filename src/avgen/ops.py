@@ -255,7 +255,23 @@ def op_visible_only(tb: Table, items: list) -> list:
     return [e for e in items if e.src != OFFSCREEN]
 
 
-def op_class_of(tb: Table, ent: Event | str) -> str:
+def op_duration(tb: Table, ev: Event) -> float:
+    return ev.end - ev.start
+
+
+def op_entity_at(tb: Table, stream: str, cls: str, t: float) -> Event:
+    """The single event of class cls active at t (and at t +- half the gap): one thing of that kind on screen."""
+    sets = [frozenset(e.id for e in active(tb, stream, x) if e.cls == cls) for x in _probes(tb, t, 'around')]
+    if any(s != sets[0] for s in sets):
+        raise Invalid('boundary', f'{cls} t={t}')
+    if not sets[0]:
+        raise Invalid('empty', f'{cls} t={t}')
+    if len(sets[0]) > 1:
+        raise Invalid('unique', f'{len(sets[0])} x {cls} at t={t}')
+    return tb.get(next(iter(sets[0])))
+
+
+def op_class_of(tb: Table, ent: Event | str, stream: str = 'V') -> str:
     if ent == OFFSCREEN:
         raise Invalid('link', 'off-screen source has no visible class')
     return ent.cls
@@ -265,7 +281,7 @@ OPS = {'nth': op_nth, 'what_at': op_what_at, 'event_at': op_event_at, 'source_of
        'is_visible': op_is_visible, 'position': op_position, 'next_after': op_next_after, 'exists': op_exists,
        'heard': op_heard, 'not_seen': op_not_seen, 'count': op_count, 'order': op_order, 'same': op_same,
        'start': op_start, 'between': op_between, 'occurrences': op_occurrences, 'visible_only': op_visible_only,
-       'class_of': op_class_of}
+       'class_of': op_class_of, 'duration': op_duration, 'entity_at': op_entity_at}
 
 
 # ------------------------------------------------------------------------------------------------ rendering
@@ -335,6 +351,8 @@ def render(op: str, args: dict, out: Any, tb: Table) -> str:
             return f'At {fmt_t(args["t"])} s {who} {_where(out)} of the frame.'
         return f'{_cap(who)} {_where(out)} of the frame.'
     if op == 'next_after':
+        if args['stream'] == 'V':
+            return f'The next thing to appear on screen, at {fmt_t(out.start)} s, is {vocab.seen(out.cls)}.'
         if out.cls == 'speech':
             return f'The next person starts speaking at {fmt_t(out.start)} s.'
         thing = 'an off-screen vehicle' if out.cls == 'vehicle' else vocab.heard(out.cls)
@@ -381,8 +399,11 @@ def render(op: str, args: dict, out: Any, tb: Table) -> str:
         return f'Between {a} and {b} s you hear {vocab.heard(out)}.'
     if op == 'occurrences':
         n = len(out)
-        return f'You hear {vocab.heard(args["cls"])} {n} time{"s" if n != 1 else ""}, starting at ' \
-               f'{_list([fmt_t(e.start) for e in out])} s.'
+        times = f'{n} time{"s" if n != 1 else ""}, starting at {_list([fmt_t(e.start) for e in out])} s'
+        if args['stream'] == 'V':
+            what = vocab.seen(args['cls'])
+            return f'{_cap(what)} {_v(what, "appears", "appear")} on screen {times}.'
+        return f'You hear {vocab.heard(args["cls"])} {times}.'
     if op == 'visible_only':
         its = 'their' if args['items'] and vocab.plural(vocab.heard(args['items'][0].cls)) else 'its'
         if len(out) == len(args['items']):
@@ -392,7 +413,12 @@ def render(op: str, args: dict, out: Any, tb: Table) -> str:
         return f'{_cap(its)} source is on screen only for the one{"s" if len(out) > 1 else ""} starting at ' \
                f'{_list([fmt_t(e.start) for e in out])} s.'
     if op == 'class_of':
-        return f'So it is {vocab.seen(out)}.'
+        return f'So it is {vocab.heard(out) if args.get("stream") == "A" else vocab.seen(out)}.'
+    if op == 'duration':
+        return f'So it lasts {fmt_t(out)} s.'
+    if op == 'entity_at':
+        what = vocab.seen(out.cls)
+        return f'At {fmt_t(args["t"])} s {what} {_v(what, "is", "are")} on screen ({fmt_t(out.start)} to {fmt_t(out.end)} s).'
     raise KeyError(op)
 
 

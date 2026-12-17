@@ -7,9 +7,10 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from .families import FAMILIES
+from .single import AUDIO_FAMILIES, VISION_FAMILIES
 
-FAM_ORDER = [f.name for f in FAMILIES]
-DEPTH = {f.name: f.depth for f in FAMILIES}
+FAM_ORDER = [f.name for f in FAMILIES + AUDIO_FAMILIES + VISION_FAMILIES]
+DEPTH = {f.name: f.depth for f in FAMILIES + AUDIO_FAMILIES + VISION_FAMILIES}
 
 
 def _md_table(header: list[str], rows: list[list]) -> str:
@@ -107,6 +108,8 @@ def write(d: Path, samples_per: int = 3, seed: int = 0) -> None:
                '', _md_table(['family', 'source', 'split', 'answer values', 'cue = answer before cap',
                               'after cap'], cue_rows), '']
     out['cue_cap'] = {g: r['cue_cap'] for g, r in st['balance'].items() if r.get('cue_cap')}
+    if st.get('size_sample'):
+        md += [f"Size sampling to the main set's train size: {json.dumps(st['size_sample'])}", '']
     for sp, r in (st.get('family_cap') or {}).items():
         if r['cap'] is None:
             md += [f"Family cap ({sp}): {r['note']}", '']

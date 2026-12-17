@@ -553,6 +553,53 @@ class TestGrammar(unittest.TestCase):
                     self.assertIsNone(self.BAD.search(text), (cls, it['family'], text))
 
 
+class TestSingleStream(unittest.TestCase):
+    VISUAL = re.compile(r"\b(screen|visible|appears?|frame|shows?|see|seen|left|right|centre|off-screen|view)\b", re.I)
+    AUDIO = re.compile(r"\b(hears?|heard|hearing|sounds?|audible|listen\w*|voice)\b", re.I)
+
+    def build(self, stream):
+        from avgen import single
+        fams = single.AUDIO_FAMILIES if stream == 'A' else single.VISION_FAMILIES
+        tabs = [t for t in (single.strip(mk(), stream) for mk in ALL) if t is not None]
+        for t in tabs:
+            self.assertTrue(all(e.stream == stream and e.start is not None for e in t.events))
+            self.assertTrue(all(e.src is None for e in t.events))
+        items, _ = generate.generate(tabs, seed=0, families=fams)
+        return fams, items
+
+    def check(self, stream, bad):
+        fams, items = self.build(stream)
+        self.assertTrue(items)
+        hit = Counter(i['family'] for i in items)
+        self.assertEqual([f.name for f in fams if hit[f.name] == 0], [])  # every family has a toy item
+        for it in items:
+            self.assertTrue(set(it['streams']) <= {stream}, it['streams'])
+            self.assertFalse(it['uses_both'])
+            self.assertTrue(all(f['stream'] == stream for f in it['facts']), it['id'])
+            for text in [it['question'], it['chain']] + [n['chain'] for n in it['negatives']]:
+                self.assertIsNone(bad.search(text), (it['family'], text))
+
+    def test_audio_only_never_mentions_vision(self):
+        self.check('A', self.VISUAL)
+
+    def test_vision_only_never_mentions_audio(self):
+        self.check('V', self.AUDIO)
+
+    def test_offscreen_becomes_plain_vehicle_sound(self):
+        from avgen import single
+        tb = single.strip(urbansas_toy(), 'A')
+        self.assertIn('vehicle sound', {e.cls for e in tb.events})
+        self.assertNotIn('vehicle', {e.cls for e in tb.events})
+
+    def test_sample_train(self):
+        from avgen import single
+        its = [{'id': str(i), 'kept': True, 'split': 'train' if i % 5 else 'test', 'discard_reason': None}
+               for i in range(100)]
+        r = single.sample_train(its, 30, 0)
+        self.assertEqual(r['train_kept'], 30)
+        self.assertEqual(sum(i['kept'] for i in its if i['split'] == 'test'), 20)  # held-out untouched
+
+
 class TestSplits(unittest.TestCase):
     def test_groups_and_fraction(self):
         from avgen import splits

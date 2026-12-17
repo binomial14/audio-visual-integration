@@ -40,6 +40,7 @@ CLASSES: dict[str, tuple[str, str, list[str]]] = {
     'bus': ('a bus', 'a bus', []),
     'truck': ('a truck', 'a truck', ['lorry']),
     'vehicle': ('a vehicle', 'a vehicle', []),  # off-screen vehicle of unknown type
+    'vehicle sound': ('a vehicle', 'a vehicle', ['vehicle', 'traffic']),  # audio-only view of 'vehicle'
     # AVSBench S4 categories not covered above (mapped by S4 below)
     'ambulance siren': ('an ambulance siren', 'an ambulance', ['siren', 'ambulance']),
     'cap gun': ('a cap gun firing', 'a cap gun', ['gun', 'cap gun shooting', 'gunshot']),
