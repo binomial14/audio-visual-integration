@@ -414,8 +414,10 @@ def render(op: str, args: dict, out: Any, tb: Table) -> str:
                f'{_list([fmt_t(e.start) for e in out])} s.'
     if op == 'class_of':
         return f'So it is {vocab.heard(out) if args.get("stream") == "A" else vocab.seen(out)}.'
-    if op == 'duration':
-        return f'So it lasts {fmt_t(out)} s.'
+    if op == 'duration':  # states the interval, so the chain shows where the duration comes from
+        ev = args['ev']
+        where = 'it is on screen' if ev.stream == 'V' else 'it is heard'
+        return f'{_cap(where)} from {fmt_t(ev.start)} to {fmt_t(ev.end)} s, so it lasts {fmt_t(out)} s.'
     if op == 'entity_at':
         what = vocab.seen(out.cls)
         return f'At {fmt_t(args["t"])} s {what} {_v(what, "is", "are")} on screen ({fmt_t(out.start)} to {fmt_t(out.end)} s).'

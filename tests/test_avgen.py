@@ -585,6 +585,12 @@ class TestSingleStream(unittest.TestCase):
     def test_vision_only_never_mentions_audio(self):
         self.check('V', self.AUDIO)
 
+    def test_duration_chain_states_interval(self):
+        fams, items = self.build('V')
+        for it in items:
+            if it['family'] == 'v_duration':
+                self.assertRegex(it['chain'], r'on screen from [\d.]+ to [\d.]+ s, so it lasts')
+
     def test_offscreen_becomes_plain_vehicle_sound(self):
         from avgen import single
         tb = single.strip(urbansas_toy(), 'A')
