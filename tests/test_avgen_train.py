@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from avgen_train import data  # noqa: E402
-from avgen_train.train_sft import checkpoints, example_order, lr_factor  # noqa: E402
+from avgen_train.train_sft import checkpoints, example_order, lr_factor, step_ends  # noqa: E402
 
 ITEM = {"id": "x", "question": "At what time does someone on screen first speak?",
         "chain": "You first hear someone speaking from 4 to 5 s. So it starts at 4 s. Answer: 4 s.",
@@ -70,6 +70,15 @@ class TestSchedule(unittest.TestCase):
         self.assertAlmostEqual(lr_factor(20, 20, 100), 1.0)
         self.assertAlmostEqual(lr_factor(60, 20, 100), 0.5)
         self.assertAlmostEqual(lr_factor(100, 20, 100), 0.0)
+
+    def test_partial_last_step(self):
+        # 22,694 examples / 8: 2,836 full steps and a last step of 6 examples, so the final checkpoint is step 2,837
+        n = 22694
+        ends = [e for e in range(n) if step_ends(e, 8, n)]
+        self.assertEqual(len(ends), 2837)
+        self.assertEqual(len(ends), math.ceil(n / 8))
+        self.assertEqual(ends[-1], n - 1)
+        self.assertEqual(len([e for e in range(16) if step_ends(e, 8, 16)]), 2)  # no extra step when it divides
 
     def test_order(self):
         o = example_order(5, 12, 0)

@@ -63,6 +63,11 @@ def lr_factor(step: int, warmup: int, total: int) -> float:
     return 0.5 * (1 + math.cos(math.pi * min(1.0, prog)))
 
 
+def step_ends(e: int, accum: int, n_order: int) -> bool:
+    """True if example e closes an optimizer step: every accum examples, and the last (possibly partial) window."""
+    return (e + 1) % accum == 0 or e + 1 == n_order
+
+
 def example_order(n_items: int, n_examples: int, seed: int) -> list[int]:
     rng = random.Random(seed)
     order: list[int] = []
@@ -228,7 +233,9 @@ def main() -> None:
             win["nex"] += 1
             win["maxlen"] = max(win["maxlen"], int(ids.shape[1]))
             del outp, logits, ce
-        if (e + 1) % args.accum == 0:
+        # an optimizer step every accum examples, and one for the last (partial) window of the example order, so the
+        # final step (= ceil(examples / accum)) and its checkpoint happen (22,694 / 8: the last step has 6 examples)
+        if step_ends(e, args.accum, len(order)):
             if win["ntok"]:
                 for p in params:
                     if p.grad is not None:
