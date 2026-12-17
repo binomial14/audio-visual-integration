@@ -183,10 +183,23 @@ def _ava_window(mid, w0, win, rows, present, speaker_present, skipped) -> Table 
         skipped['no_speech_run'] += 1
         return None
     A = [Event(f'a{i}', 'A', 'speech', a, b, src=v) for i, (a, b, v) in enumerate(sorted(A))]
+    unique_names(V)
     # off-screen speech is not annotated, so A is never closed; every on-screen speaker is present by construction
     clip = f'{mid}_{w0:.2f}_w{win:g}'
     return Table(f'ava/{clip}', 'ava', '', '', clip, {}, win, A + V, {'A': False, 'V': False},
                  {'movie': mid, 'window': [w0, round(w0 + win, 2)], 'speech_complete': True})
+
+
+def unique_names(persons: list[Event]) -> None:
+    """A person is named by position ('the person on the left'); two faces with the same position cannot be told
+    apart, so neither keeps a name (position at a queried time still comes from the track)."""
+    count = defaultdict(int)
+    for p in persons:
+        if p.pos is not None:
+            count[p.pos] += 1
+    for p in persons:
+        if p.pos is not None and count[p.pos] > 1:
+            p.pos = None
 
 
 def cut_ava(tables: list[Table], clips_dir: Path, ffmpeg: str, workers: int = 8) -> dict:

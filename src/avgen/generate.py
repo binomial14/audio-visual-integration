@@ -166,7 +166,8 @@ def _item(tb, fam, cand, val, trace, outs, ans, chain, j, rng, max_neg, alt=None
     rawc = right_answer_wrong_chain(tb, cand['program'], outs, trace, ans, rng, alt)
     seq, seq_s, both = stream_info(trace)
     return {
-        'id': f'{tb.id}#{fam.name}#{j}', 'source': tb.source, 'split': tb.split, 'clip': tb.clip,
+        'id': f'{tb.id}#{fam.name}#{j}', 'source': tb.source, 'split': tb.split, 'src_split': tb.src_split,
+        'clip': tb.clip,
         'media': tb.media, 'duration': tb.duration, 'family': fam.name, 'depth': fam.depth,
         'answer_type': fam.atype, 'streams': seq, 'stream_seq': seq_s, 'uses_both': both,
         'question': q, 'template': f'{fam.name}/{tb.source if tb.source in fam.templates else "default"}/{ti}',

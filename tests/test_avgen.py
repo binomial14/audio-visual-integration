@@ -398,6 +398,17 @@ class TestCaps(unittest.TestCase):
         self.assertIsNone(generate.family_cap(two, share=0.2)['train']['cap'])  # infeasible: left as is
         self.assertTrue(all(i['kept'] for i in two))
 
+    def test_ava_unique_names(self):
+        from avgen.converters import unique_names
+        ps = [Event('v0', 'V', 'person', 0, 10, pos='centre'), Event('v1', 'V', 'person', 0, 10, pos='centre'),
+              Event('v2', 'V', 'person', 0, 10, pos='left')]
+        unique_names(ps)
+        self.assertEqual([p.pos for p in ps], [None, None, 'left'])
+
+    def test_item_has_src_split(self):
+        items, _ = generate.generate([llp_toy()], seed=0)
+        self.assertTrue(all(i['src_split'] == 'val' for i in items))
+
     def test_urbansas_offscreen_rule(self):
         from avgen.converters import urbansas_offscreen_src
         car = Event('v3', 'V', 'car', 8.0, 10.0)  # magallanes0308_04_18: car track 3 on screen 8-9.5 s (+0.5)

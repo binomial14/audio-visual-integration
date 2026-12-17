@@ -56,7 +56,7 @@ scipy (AVSBench masks only).
 | source | heard | seen | link |
 |---|---|---|---|
 | LLP | per-second events, 25 classes (val + test only; train has weak video-level labels, unusable) | per-second events | same class with >= 80% overlap; no overlap -> off-screen; partial -> unknown |
-| AVA-ActiveSpeaker | SPEAKING_AUDIBLE runs >= 0.5 s per face, in non-overlapping 15 s windows where every speaking face is visible >= 80% of the window (cut with `cut-ava`) | faces visible >= 60%; named by the third they occupy in >= 70% of frames; position at a queried time from the track | the speaking face |
+| AVA-ActiveSpeaker | SPEAKING_AUDIBLE runs >= 0.5 s per face, in non-overlapping 15 s windows where every speaking face is visible >= 80% of the window (cut with `cut-ava`) | faces visible >= 60%; named by the third they occupy in >= 70% of frames (no name if two faces share it); position at a queried time from the track | the speaking face |
 | AVSBench S4 | the category, whole clip | sounding-object mask | the object (converter only: used by no family) |
 | AVSBench MS3 | "a sound", whole clip (no class labels) | binary mask per second; clips kept only if every mask is one blob | the mask |
 | Urbansas | vehicle events, off-screen class, non-identifiable flag -> `reliable: false` | vehicle tracks (2 fps boxes) | **heuristic**: the unique same-class track visible when the sound starts |
@@ -67,7 +67,7 @@ scipy (AVSBench masks only).
 | field | meaning |
 |---|---|
 | id | `<table id>#<family>#<j>` |
-| source, split, clip, media, duration | from the table |
+| source, split, src_split, clip, media, duration | from the table (`split` ours, `src_split` the dataset's) |
 | family, depth, answer_type | family name; 1-3; time / class / position / yesno / count / order |
 | streams, stream_seq, uses_both | stream of each step (`['A','V','V']`), collapsed (`A>V`), whether both A and V are read |
 | question, template | rendered question; `<family>/<source or default>/<index>` |
