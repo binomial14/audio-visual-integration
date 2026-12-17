@@ -25,6 +25,9 @@ PREAMBLE = {"av": "You are given a video with audio.", "v": "You are given a vid
             "a": "You are given an audio clip.", "t": "You are given only the question."}
 ANSWER_MC = "Answer with the option's letter."
 ANSWER_YN = "Answer yes or no."
+# Yes / no items are asked in several forms (the "orders" of a yes / no item): both word orders of two phrasings, so
+# an answer tied to the first-named word or to one phrasing does not count as solved. Form 0 = ANSWER_YN.
+YN_FORMS = ("Answer yes or no.", "Answer no or yes.", "Reply with yes or no.", "Reply with no or yes.")
 LETTERS = "ABCDEFGH"
 
 
@@ -58,8 +61,8 @@ def user_text(item: dict, setting: str, order: tuple[int, ...] | None) -> str:
     st = STYLES[item.get("style", "default")]
     head = st["head"].format(media=st["media"][setting]) if st["head"] else PREAMBLE[setting]
     lines = [head, st["q"].format(q=item["question"])]
-    if item["fmt"] == "yn":
-        lines.append(ANSWER_YN)
+    if item["fmt"] == "yn":  # order = (form index,); () = form 0
+        lines.append(YN_FORMS[order[0] if order else 0])
         return "\n".join(lines)
     shown = [item["options"][j] for j in order]
     if st["opts_header"]:

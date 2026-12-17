@@ -20,6 +20,8 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
+import os
 import sys
 from collections import Counter, defaultdict
 from fractions import Fraction
@@ -29,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from modality_probe.labels import (LABELS, bootstrap, combine, is_solved, label, luck_floor,  # noqa: E402
                                    parse_frac)
 from modality_probe.orders import cyclic_indices  # noqa: E402
+from modality_probe.parse import parse_mc, parse_yn  # noqa: E402
 
 SETTINGS = ("t", "a", "v", "av")
 EXPECT_TOKENS = {"t": (False, False), "a": (True, False), "v": (False, True), "av": (True, True)}  # (audio, video)
@@ -100,6 +103,133 @@ def with_either(L: dict) -> dict:
     return out
 
 
+def load_items(dirs: list[Path]) -> dict[tuple[str, str], dict]:
+    """(bench, item id) -> item, from the run dirs' <bench>/items*.jsonl."""
+    out = {}
+    for d in dirs:
+        for f in sorted(d.glob("*/items*.jsonl")):
+            for line in f.read_text().splitlines():
+                it = json.loads(line)
+                out[(it["bench"], it["id"])] = it
+    return out
+
+
+def reparse(rows: list[dict], items: dict) -> int:
+    """Re-parse every stored reply with the current parser; returns how many parsed answers changed."""
+    changed = 0
+    for r in rows:
+        it = items.get((r["bench"], r["item_id"]))
+        if it is None:
+            continue
+        if r["k"]:
+            slot = parse_mc(r["gen"], [it["options"][x] for x in r["order"]])
+            picked = r["order"][slot] if slot is not None else None
+        else:
+            slot = picked = parse_yn(r["gen"])
+        changed += slot != r["parsed_slot"]
+        r["parsed_slot"], r["picked"], r["correct"] = slot, picked, picked == r["gold"]
+    return changed
+
+
+def extra_modes(spec: str) -> list[str]:
+    """';'-separated mode names (a mode such as "yn:1,2,3|reuse" contains commas)."""
+    return [m for m in spec.split(";") if m]
+
+
+def merge_yn_forms(rows: list[dict], mode: str, extra_modes: list[str]) -> int:
+    """Yes / no rows of extra_modes (forms added by a later run, e.g. "yn:1,2,3|reuse") join the main mode's groups.
+    A form-0-only row (order []) gets order [0]. order_idx / n_orders are renumbered per group. Returns rows moved."""
+    moved = 0
+    for r in rows:
+        if r["k"] == 0 and r["mode"] in extra_modes:
+            r["mode"] = mode
+            moved += 1
+    g = defaultdict(list)
+    for r in rows:
+        if r["k"] == 0 and r["mode"] == mode:
+            r["order"] = list(r["order"]) or [0]
+            g[(r["bench"], r["model"], r["item_id"], r["setting"])].append(r)
+    for rs in g.values():
+        forms = {}
+        for r in rs:  # one row per form (a form run twice keeps its first row)
+            forms.setdefault(r["order"][0], r)
+        for r in rs:
+            if forms[r["order"][0]] is not r:
+                r["mode"] = "dup|" + mode
+        keep = sorted(forms.values(), key=lambda r: r["order"][0])
+        for j, r in enumerate(keep):
+            r["order_idx"], r["n_orders"] = j, len(keep)
+    return moved
+
+
+def bias_corrected(rows: list[dict]) -> list[dict]:
+    """Copies of the yes / no rows with correctness from bias-corrected p(yes): per model, benchmark, setting and form,
+    the mean log-odds of p(yes) over items is subtracted, and the answer is yes if the corrected log-odds is > 0 (no
+    gold labels used). MC rows are returned unchanged."""
+    lo = {}
+    for r in rows:
+        if r["k"] == 0:
+            p = min(max(r["letter_p"][0], 1e-6), 1 - 1e-6)
+            lo[id(r)] = math.log(p / (1 - p))
+    mean = defaultdict(list)
+    for r in rows:
+        if r["k"] == 0:
+            mean[(r["model"], r["bench"], r["setting"], (r["order"] or [0])[0])].append(lo[id(r)])
+    mean = {k: sum(v) / len(v) for k, v in mean.items()}
+    out = []
+    for r in rows:
+        if r["k"] == 0:
+            yes = lo[id(r)] - mean[(r["model"], r["bench"], r["setting"], (r["order"] or [0])[0])] > 0
+            r = dict(r, correct=("yes" if yes else "no") == r["gold"])
+        out.append(r)
+    return out
+
+
+def balanced_acc(rs: list[dict]) -> float | None:
+    """Mean of the accuracies on gold-yes and gold-no rows (yes / no only)."""
+    by = defaultdict(list)
+    for r in rs:
+        by[r["gold"]].append(r["correct"])
+    if set(by) != {"yes", "no"}:
+        return None
+    return round(sum(sum(v) / len(v) for v in by.values()) / 2, 4)
+
+
+def item_groups(items: dict, benches: set[str], data_root: str | None) -> dict[tuple[str, str], str]:
+    """(bench, item id) -> group, from the items' "group" field, or from the benchmark's converter for runs whose
+    items files predate the field (needs --data-root)."""
+    out = {k: it["group"] for k, it in items.items() if it.get("group")}
+    from modality_probe import items as items_mod
+    for b in benches:
+        if any(k[0] == b for k in out) or not data_root or b not in items_mod.CONVERTERS or b == "fourball":
+            continue
+        for it in items_mod.CONVERTERS[b](Path(data_root) / b):
+            if it.get("group"):
+                out[(b, it["id"])] = it["group"]
+    return out
+
+
+def group_scores(L: dict, grp: dict) -> list[dict]:
+    """Per bench, model, task type ("all" too) and setting: items solved and groups solved (a group counts only if
+    every item in it is solved)."""
+    cells = defaultdict(lambda: defaultdict(list))
+    for (b, m, i), v in L.items():
+        g = grp.get((b, i))
+        if g is None:
+            continue
+        for tt in ("all", v["task_type"]):
+            cells[(b, m, tt)][g].append(v["solved"])
+    out = []
+    for (b, m, tt), gs in sorted(cells.items()):
+        for s in SETTINGS:
+            items_solved = [x[s] for vs in gs.values() for x in vs]
+            out.append({"bench": b, "model": m, "task_type": tt, "setting": s, "items": len(items_solved),
+                        "item_solved": round(sum(items_solved) / len(items_solved), 4), "groups": len(gs),
+                        "group_size": max(len(vs) for vs in gs.values()),
+                        "groups_all_solved": sum(all(x[s] for x in vs) for vs in gs.values())})
+    return out
+
+
 def fmt_ci(t: tuple) -> str:
     return f"{100 * t[0]:.1f} [{100 * t[1]:.1f}, {100 * t[2]:.1f}]"
 
@@ -113,19 +243,34 @@ def main() -> None:
     ap.add_argument("--sensitivity", default="1/2,2/3,3/4,1")
     ap.add_argument("--n-boot", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--data-root", default=os.environ.get("AV_DATA_ROOT"),
+                    help="for group ids of runs whose items files lack them (benchmark converters)")
+    ap.add_argument("--reparse", action="store_true", help="re-parse stored replies with the current parser")
+    ap.add_argument("--yn-extra-modes", default="yn:1,2,3|reuse",
+                    help="modes whose yes/no rows add forms to the main mode's groups (';'-separated: mode names "
+                         "contain commas)")
     ap.add_argument("--wandb", default="", help="log to W&B project av-integration under this run name")
     args = ap.parse_args()
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
     rows = load_rows(args.runs)
-    modes = Counter(r["mode"] for r in rows)
+    extra = extra_modes(args.yn_extra_modes)
+    modes = Counter(r["mode"] for r in rows if r["mode"] not in extra)
     mode = args.mode or max((m for m in modes if m.endswith("|reuse")), key=lambda m: modes[m], default=None) \
         or modes.most_common(1)[0][0]
+    items_all = load_items(args.runs)
+    n_reparsed = reparse(rows, items_all) if args.reparse else None
+    n_moved = merge_yn_forms(rows, mode, extra)
     main_rows = [r for r in rows if r["mode"] == mode]
     G = groups(main_rows)
     frac = parse_frac(args.threshold)
     M: dict = {"mode": mode, "rows": len(main_rows), "groups": len(G), "threshold": args.threshold}
     lines = [f"mode {mode}: {len(main_rows)} rows, {len(G)} complete item-setting groups; threshold {args.threshold}"]
+    if n_reparsed is not None:
+        lines.append(f"re-parsed all replies with the current parser: {n_reparsed} parsed answers changed")
+        M["reparsed_changed"] = n_reparsed
+    if n_moved:
+        lines.append(f"yes/no forms merged from {extra}: {n_moved} rows")
 
     # ---------------------------------------------------------------- per setting
     ps_rows = []
@@ -144,7 +289,7 @@ def main() -> None:
         bad_tok = sum(1 for g in gs if (g[0]["n_aud"] > 0) != exp_a or (g[0]["n_vid"] > 0) != exp_v)
         secs = [g[0]["t_proc"] + g[0]["t_prefill"] + g[0]["t_orders"] for g in gs]
         row = {"bench": b, "model": m, "setting": s, "items": len(gs), "rows": len(rs),
-               "acc": round(sum(r["correct"] for r in rs) / len(rs), 4),
+               "acc": round(sum(r["correct"] for r in rs) / len(rs), 4), "bal_acc": balanced_acc(rs),
                "parse_rate": round(len(parsed) / len(rs), 4),
                "letterp_agree": round(len(agree) / len(parsed), 4) if parsed else None,
                "letter_mass_median": sorted(r["letter_mass"] for r in rs)[len(rs) // 2],
@@ -161,7 +306,8 @@ def main() -> None:
                                                   "order_idx": "", "gen": ""}])
     lines.append("\nper setting (acc over orders, parse rate, letter-p argmax == parsed, token check, s/item-setting):")
     for r in ps_rows:
-        lines.append(f"  {r['bench']:10s} {r['model']:7s} {r['setting']:3s} n={r['items']:3d} acc {r['acc']:.3f} "
+        bal = f" bal_acc {r['bal_acc']:.3f}" if r["bal_acc"] is not None else ""
+        lines.append(f"  {r['bench']:10s} {r['model']:7s} {r['setting']:3s} n={r['items']:3d} acc {r['acc']:.3f}{bal} "
                      f"parse {r['parse_rate']:.3f} lp-agree {r['letterp_agree']} "
                      f"mass_med {r['letter_mass_median']:.3f} hit_max {r['hit_max']} aud {r['n_aud_max']} "
                      f"vid {r['n_vid_max']} tokfail {r['token_check_fail']} "
@@ -187,10 +333,25 @@ def main() -> None:
                          **{f"n_{s}": v["n"].get(s, "") for s in SETTINGS},
                          **{f"solved_{s}": int(v["solved"][s]) for s in SETTINGS}, "label": v["label"]})
     write_csv(out / "labels.csv", lab_rows)
+    grp = item_groups(items_all, {k[0] for k in L}, args.data_root)
+    if grp:
+        gs_rows = group_scores(L, grp)
+        write_csv(out / "group_scores.csv", gs_rows)
+        lines.append("\ngroup scores (matched items; a group is solved only if all its items are; all task types):")
+        for r in gs_rows:
+            if r["task_type"] == "all":
+                lines.append(f"  {r['bench']:10s} {r['model']:7s} {r['setting']:3s} "
+                             f"items solved {r['item_solved']:.3f} groups all-solved {r['groups_all_solved']}/"
+                             f"{r['groups']} (size {r['group_size']})")
+                M[f"groups_all_solved/{r['bench']}/{r['model']}/{r['setting']}"] = r["groups_all_solved"]
     share_rows = []
-    for th in [args.threshold] + [t for t in args.sensitivity.split(",") if t and t != args.threshold]:
+    views = [("raw", G)]
+    if any(rs[0]["k"] == 0 for rs in G.values()):  # yes / no items: add the bias-corrected view
+        views.append(("bias_corrected", groups(bias_corrected(main_rows))))
+    ths = [args.threshold] + [t for t in args.sensitivity.split(",") if t and t != args.threshold]
+    for (view, GV), th in [(v, t) for v in views for t in ths]:
         f = parse_frac(th)
-        Lt = with_either(item_labels(G, f, "all"))
+        Lt = with_either(item_labels(GV, f, "all"))
         cells = defaultdict(list)
         for (b, m, i), v in Lt.items():
             cells[(b, "all", m)].append(v)
@@ -198,18 +359,24 @@ def main() -> None:
         for (b, tt, m), vs in sorted(cells.items()):
             bs = bootstrap([v["label"] for v in vs], args.n_boot, args.seed, [v.get("cluster") for v in vs])
             n_ord = next((v["m"] for v in vs if v["m"]), None)
-            share_rows.append({"threshold": th, "bench": b, "task_type": tt, "model": m, "n": len(vs),
+            share_rows.append({"view": view, "threshold": th, "bench": b, "task_type": tt, "model": m, "n": len(vs),
                                "luck_floor": luck_floor(n_ord, f, vs[0]["k"]) if n_ord else "",
                                **{c: round(bs[c][0], 4) for c in LABELS},
                                **{f"{c}_lo": round(bs[c][1], 4) for c in LABELS},
-                               **{f"{c}_hi": round(bs[c][2], 4) for c in LABELS}})
+                               **{f"{c}_hi": round(bs[c][2], 4) for c in LABELS},
+                               "shortcut_solvable": round(sum(bs[c][0] for c in ("TEXT", "A", "V", "A|V")), 4),
+                               "needs_both_upper": round(bs["A+V"][0] + bs["UNSOLVED"][0], 4),
+                               "demonstrated_av": round(bs["A+V"][0], 4)})
     write_csv(out / "label_shares.csv", share_rows)
     lines.append(f"\nlabel shares, % [95% bootstrap CI] (all task types; threshold rows):")
     for r in share_rows:
         if r["task_type"] == "all":
             luck = f"{r['luck_floor']:.1e}" if r["luck_floor"] != "" else "-"
-            lines.append(f"  th {r['threshold']:4s} {r['bench']:10s} {r['model']:7s} n={r['n']:3d} luck {luck} "
-                         + " ".join(f"{c} {fmt_ci((r[c], r[c + '_lo'], r[c + '_hi']))}" for c in LABELS))
+            lines.append(f"  {r['view'][:4]} th {r['threshold']:4s} {r['bench']:10s} {r['model']:7s} n={r['n']:3d} "
+                         f"luck {luck} "
+                         + " ".join(f"{c} {fmt_ci((r[c], r[c + '_lo'], r[c + '_hi']))}" for c in LABELS)
+                         + f" | shortcut {100 * r['shortcut_solvable']:.1f} needs-both<= "
+                           f"{100 * r['needs_both_upper']:.1f} A+V {100 * r['demonstrated_av']:.1f}")
 
     # ---------------------------------------------------------------- cyclic-4 vs all orders
     try:

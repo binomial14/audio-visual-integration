@@ -7,6 +7,7 @@ Order sets (--orders):
   all       every permutation of the movable options (k! for k movable; 24 for 4)
   cyclic    the k cyclic shifts of the movable options (a Latin square: every option at every slot once)
   random:N  N distinct permutations drawn with a seeded RNG (all of them if N >= k!)
+Yes / no items have answer-line forms instead (prompts.YN_FORMS; yn_orders).
 The cyclic shifts are a subset of `all`, so labels from the 4 cyclic orders can be computed from an `all` run
 (cyclic_indices)."""
 from __future__ import annotations
@@ -60,3 +61,14 @@ def cyclic_indices(orders: list[tuple[int, ...]], n_options: int, n_fixed: int) 
     if missing:
         raise ValueError(f"cyclic orders {missing} not in the order set")
     return [pos[c] for c in cyc]
+
+
+def yn_orders(spec: str, n_forms: int) -> list[tuple[int, ...]]:
+    """Forms of a yes / no item, as one-element orders: all forms for "all" (and any other MC spec), or the listed
+    forms for "yn:1,2,3" (to add forms to an earlier run that used form 0 only)."""
+    if spec.startswith("yn:"):
+        forms = [int(x) for x in spec[3:].split(",") if x]
+        if not forms or any(not 0 <= f < n_forms for f in forms):
+            raise ValueError(f"bad yes/no forms {spec!r}")
+        return [(f,) for f in forms]
+    return [(f,) for f in range(n_forms)]

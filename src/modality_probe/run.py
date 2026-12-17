@@ -35,9 +35,9 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SRC))
 from modality_probe import items as items_mod  # noqa: E402
-from modality_probe.orders import orders_for  # noqa: E402
+from modality_probe.orders import orders_for, yn_orders  # noqa: E402
 from modality_probe.parse import parse_mc, parse_yn  # noqa: E402
-from modality_probe.prompts import SETTINGS, user_text  # noqa: E402
+from modality_probe.prompts import SETTINGS, YN_FORMS, user_text  # noqa: E402
 
 LETTERS = "ABCDEFGH"
 
@@ -121,7 +121,7 @@ def main() -> None:
     ap.add_argument("--benches", required=True, help=f"comma-separated, from {sorted(items_mod.CONVERTERS)}")
     ap.add_argument("--output_dir", type=Path, required=True)
     ap.add_argument("--settings", default=",".join(SETTINGS))
-    ap.add_argument("--orders", default="all", help="all | cyclic | random:N")
+    ap.add_argument("--orders", default="all", help="all | cyclic | random:N | yn:<forms> (yes/no only)")
     ap.add_argument("--order-seed", type=int, default=0, help="seed for --orders random:N")
     ap.add_argument("--limit", type=int, default=0, help="items per benchmark (0 = all)")
     ap.add_argument("--sample-seed", type=int, default=0)
@@ -205,7 +205,8 @@ def main() -> None:
                     print(f"DECODE_FAIL {b} {it['id']}: {e!r}", flush=True)
                     continue
                 k = len(it["options"]) if it["fmt"] == "mc" else 0  # 0: yes / no
-                orders = orders_for(order_spec, k, it["n_fixed"], rng) if it["fmt"] == "mc" else [()]
+                orders = (orders_for(order_spec, k, it["n_fixed"], rng) if it["fmt"] == "mc"
+                          else yn_orders(order_spec, len(YN_FORMS)))
                 for s in settings:
                     if (args.model, it["id"], s, mode) in done:
                         continue

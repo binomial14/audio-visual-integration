@@ -13,6 +13,8 @@ Item (dict):
   audio_files         optional: separate audio files used instead of the clip's own track (separate layout)
   frames              {"fps": f} (frames at f per second of clip) or {"n": n} (n frames spread over the clip)
   cluster             optional: items sharing a cluster are resampled together in bootstrap CIs
+  group               optional: matched items scored together (summarize: a group is solved in a setting only if
+                      all its items are; avbind_diverse: same video and direction over its 4 soundtracks)
 
 To add a benchmark: write a function returning a list of items and add it to CONVERTERS. check_media drops items
 whose clip is missing, has no video stream or no audio stream; the run logs every dropped item with its reason."""
@@ -128,7 +130,8 @@ def avbind_diverse(root: Path) -> list[dict]:
     """Animated audiovisual binding set (HF jl18853/av-binding-diverse-v1, <root>/raw): 576 five-second clips, two
     questions each (audio_to_visual, visual_to_audio) = 1,152 four-option MCQs over train / validation / test; tasks
     pitch, count, spatial. Gold from answer_letter. cluster = family_id (16 clips per family share questions and
-    option order; summaries resample whole families). Frames at 10 fps (as four-ball)."""
+    option order; summaries resample whole families). group = video_id/direction: the same video with its 4
+    soundtracks, whose answers differ by construction. Frames at 10 fps (as four-ball)."""
     out = []
     for split in ("train", "validation", "test"):
         for line in (root / "raw" / "data" / split / "metadata.jsonl").read_text().splitlines():
@@ -140,7 +143,8 @@ def avbind_diverse(root: Path) -> list[dict]:
                                 task_type=f"{clip['task']}/{q['direction']}", question=q["question"],
                                 options=list(q["choices"]), gold=gold, n_fixed=0, fmt="mc", style="avbind",
                                 media=str(root / "raw" / "data" / split / clip["file_name"]), frames={"fps": 10.0},
-                                cluster=clip["family_id"], split=split))
+                                cluster=clip["family_id"], group=f"{clip['video_id']}/{q['direction']}",
+                                split=split))
     return out
 
 

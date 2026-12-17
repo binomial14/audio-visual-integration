@@ -4,7 +4,9 @@ Multiple choice, in this order (first rule that fires wins):
   1. the whole reply is one letter, optionally wrapped or punctuated: "B", "b", "B.", "(B)", "**B**", "[B]", "B)"
   2. the reply starts with an upper-case letter followed by a delimiter: "B. text", "B) text", "(B) text", "B: text",
      "B, text", "B\n..." (not "A red ball": an upper-case letter followed by a space and a word is not taken)
-  3. an explicit answer phrase: "The answer is B", "Answer: (C)", "option D", "choice: A"
+  3. a hedged statement ("I'd say it's D. What do you think?", "It's C.", "I'd go with B", "I think it's D"; the
+     letter must be followed by punctuation or the end), or an explicit answer phrase: "The answer is B",
+     "Answer: (C)", "option D", "choice: A"
   4. the reply is, or starts with, an option's text, compared case- and punctuation-insensitively ("red" -> the slot
      showing "red"; the longest such option); a reply naming two options ("red or blue") is not parsed
 Letters beyond the k shown options are rejected. Anything else (refusals such as "I cannot hear the audio") is
@@ -35,6 +37,13 @@ def parse_mc(text: str, shown: list[str]) -> int | None:
         L = m.group(1).upper()
         return letters.index(L) if L in letters else None
     m = re.match(_WRAP + r"([A-H])(?:[\)\]\.\:,;]|\*\*|\s*\n|$)", t)
+    if m:
+        return letters.index(m.group(1)) if m.group(1) in letters else None
+    # hedged statements: "I'd say it's D. What do you think?", "It's C.", "I'd go with B", "I think it's D" (upper-case
+    # letter followed by punctuation or the end, so "it's A good question" is not A)
+    m = re.search(r"(?i:\b(?:it's|it is|i'd say|i would say|i'd go with|i'll go with|i would go with|i think|"
+                  r"i choose|i pick|i'll pick|i'd pick)\b)(?:\s+(?i:it's|it is|option|answer))?\s*" + _WRAP +
+                  r"([A-H])(?=[\.\)\]!?,:;\*]|\s*$)", t)
     if m:
         return letters.index(m.group(1)) if m.group(1) in letters else None
     # keyword case-insensitive, letter upper-case only ("the answer is a red ball" is not A)

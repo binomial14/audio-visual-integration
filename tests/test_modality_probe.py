@@ -7,7 +7,7 @@ from fractions import Fraction
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from modality_probe import labels, orders, parse, prompts  # noqa: E402
+from modality_probe import labels, orders, parse, prompts, summarize  # noqa: E402
 
 OPTS = ["red", "blue", "green", "yellow"]
 
@@ -63,6 +63,16 @@ class TestParse(unittest.TestCase):
                         ("The answer is B", 1), ("The answer is B.", 1), ("Answer: (C)", 2), ("answer: D", 3),
                         ("I choose option C.", 2), ("The correct choice is **A**", 0)]:
             self.assertEqual(self.mc(s), want, s)
+
+    def test_hedged(self):
+        for s, want in [("Hmm, I'd say it's D. What do you", 3), ("Hmm, let me think. It's C. What do", 2),
+                        ("Hmm, I'd go with B. What do you think", 1), ("I think it's D. What do you think?", 3),
+                        ("Hmm, let me think. Oh, it's C.", 2), ("Hmm, I'd say D. What do you think?", 3),
+                        ("It's A", 0)]:
+            self.assertEqual(self.mc(s), want, s)
+        for s in ["It's A good question", "I think it's a tough one.", "Hmm, I'm not sure which audio and video you're",
+                  "I'd say it's E."]:
+            self.assertIsNone(self.mc(s), s)
 
     def test_text_answers(self):
         self.assertEqual(self.mc("yellow"), 3)
@@ -121,8 +131,20 @@ class TestPrompts(unittest.TestCase):
             self.assertIn(q, prompts.user_text(dict(self.item, question=q), s, (0, 1, 2, 3)))
 
     def test_yn(self):
-        t = prompts.user_text({"question": "Is it red?", "options": [], "fmt": "yn"}, "t", ())
+        it = {"question": "Is it red?", "options": [], "fmt": "yn"}
+        t = prompts.user_text(it, "t", ())
         self.assertEqual(t, "You are given only the question.\nIs it red?\nAnswer yes or no.")
+        self.assertEqual(prompts.user_text(it, "t", (0,)), t)  # form 0 = the original single form
+        forms = [prompts.user_text(it, "a", o) for o in orders.yn_orders("all", len(prompts.YN_FORMS))]
+        self.assertEqual([f.split("\n")[-1] for f in forms], list(prompts.YN_FORMS))
+        self.assertEqual(prompts.YN_FORMS[1], "Answer no or yes.")
+        self.assertTrue(all(f.split("\n")[:-1] == forms[0].split("\n")[:-1] for f in forms))
+
+    def test_yn_orders(self):
+        self.assertEqual(orders.yn_orders("all", 4), [(0,), (1,), (2,), (3,)])
+        self.assertEqual(orders.yn_orders("yn:1,2,3", 4), [(1,), (2,), (3,)])
+        with self.assertRaises(ValueError):
+            orders.yn_orders("yn:4", 4)
 
 
 class TestLabels(unittest.TestCase):
@@ -165,6 +187,51 @@ class TestLabels(unittest.TestCase):
         b = labels.bootstrap(["A"] * 5 + ["V"] * 5, 300, 0, clusters=[1] * 5 + [2] * 5)
         self.assertAlmostEqual(b["A"][0], 0.5)
         self.assertEqual((b["A"][1], b["A"][2]), (0.0, 1.0))
+
+
+def _yn_row(item, form, p_yes, gold, mode="all|reuse", model="m", setting="t"):
+    pick = "yes" if p_yes > 0.5 else "no"
+    return {"bench": "b", "model": model, "item_id": item, "setting": setting, "mode": mode, "k": 0,
+            "order": [] if mode == "all|reuse" else [form], "order_idx": 0, "n_orders": 1, "gold": gold,
+            "letter_p": [p_yes, 1 - p_yes], "parsed_slot": pick, "picked": pick, "correct": pick == gold}
+
+
+class TestYesNoSummary(unittest.TestCase):
+    def test_merge_forms(self):
+        rows = [_yn_row("x", 0, 0.9, "yes")] + [_yn_row("x", f, 0.9, "yes", mode="yn:1,2,3|reuse") for f in (1, 2, 3)]
+        moved = summarize.merge_yn_forms(rows, "all|reuse", ["yn:1,2,3|reuse"])
+        self.assertEqual(moved, 3)
+        g = summarize.groups(rows)
+        rs = g[("b", "m", "x", "t")]
+        self.assertEqual([r["order"] for r in rs], [[0], [1], [2], [3]])
+        self.assertTrue(all(r["n_orders"] == 4 for r in rs))
+
+    def test_extra_modes(self):
+        self.assertEqual(summarize.extra_modes("yn:1,2,3|reuse"), ["yn:1,2,3|reuse"])
+        self.assertEqual(summarize.extra_modes("a|reuse;yn:1,2|reuse"), ["a|reuse", "yn:1,2|reuse"])
+
+    def test_bias_corrected_and_balanced(self):
+        # a model that always leans yes: raw accuracy = share of gold-yes; corrected keeps the ranking only
+        rows = [_yn_row("y1", 1, 0.95, "yes"), _yn_row("y2", 1, 0.9, "yes"),
+                _yn_row("n1", 1, 0.7, "no"), _yn_row("n2", 1, 0.6, "no")]
+        self.assertEqual(summarize.balanced_acc(rows), 0.5)
+        bc = summarize.bias_corrected(rows)
+        self.assertEqual([r["correct"] for r in bc], [True, True, True, True])
+        self.assertEqual(summarize.balanced_acc(bc), 1.0)
+        self.assertTrue(rows[2]["correct"] is False)  # originals untouched
+
+
+class TestGroupScores(unittest.TestCase):
+    def test_all_solved(self):
+        sol = lambda av: {"t": False, "a": False, "v": False, "av": av}  # noqa: E731
+        L = {("b", "m", i): {"solved": sol(i != "x4"), "task_type": "tt"} for i in ("x1", "x2", "x3", "x4")}
+        L.update({("b", "m", i): {"solved": sol(True), "task_type": "tt"} for i in ("y1", "y2")})
+        grp = {("b", i): i[0] for i in ("x1", "x2", "x3", "x4", "y1", "y2")}
+        rows = {(r["task_type"], r["setting"]): r for r in summarize.group_scores(L, grp)}
+        self.assertEqual(rows[("all", "av")]["groups_all_solved"], 1)
+        self.assertEqual(rows[("all", "av")]["groups"], 2)
+        self.assertAlmostEqual(rows[("all", "av")]["item_solved"], 5 / 6, places=4)
+        self.assertEqual(rows[("all", "t")]["groups_all_solved"], 0)
 
 
 if __name__ == "__main__":
