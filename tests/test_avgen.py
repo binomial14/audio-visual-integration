@@ -489,6 +489,22 @@ class TestV3(unittest.TestCase):
                          'People sneezing first appear on screen at 2 s.')
 
 
+class TestTextOnly(unittest.TestCase):
+    def test_prompt_letter_baselines(self):
+        from avgen import textonly
+        it = {'question': 'Is it?', 'mc': None}
+        self.assertEqual(textonly.prompt(it), 'You are given only the question.\nIs it?\nAnswer briefly.')
+        it_mc = {'question': 'Is it?', 'mc': {'question': 'Is it?\nA. yes\nB. no\nAnswer with the option\'s letter.',
+                                              'gold': 'B'}}
+        self.assertTrue(textonly.prompt(it_mc).endswith("letter."))
+        self.assertEqual(textonly.mc_letter('B. no'), 'B')
+        self.assertTrue(textonly.correct(it_mc, 'B'))
+        short = [{'family': 'visible_ever', 'answer_type': 'yesno', 'answer_value': v, 'accepted_answers': [v]}
+                 for v in ['yes'] * 3 + ['no']]
+        maj, ch, ans = textonly.baselines(short)
+        self.assertEqual((maj, ch, ans), (0.75, 0.5, 'yes'))
+
+
 class TestSplits(unittest.TestCase):
     def test_groups_and_fraction(self):
         from avgen import splits
