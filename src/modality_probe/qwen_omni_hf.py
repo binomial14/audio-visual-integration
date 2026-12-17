@@ -24,7 +24,10 @@ files (media["audios"], e.g. AV-Odyssey) use the separate layout in av: the vide
 interleaving; a gets the audio entries alone. Frame resizing: Qwen2.5 keeps the
 448x252 frames (a multiple of its 28 px grid, do_resize=False); Qwen3 lets its processor resize them to its 32 px
 grid (as trials/media_mask/mm.py). The model loading follows the four-ball handoff adapters
-(src/models/qwen{25,3}_binding.py: the thinker alone, the checkpoint's thinker_config).
+(src/models/qwen{25,3}_binding.py: the thinker alone, the checkpoint's thinker_config). adapter: a LoRA adapter
+directory (peft) for the thinker, merged into its weights after loading. answer_prefix: text the assistant turn starts
+with (teacher-forced), e.g. "Answer:" so that a model trained to reason first answers directly; the generation and
+the first-step letter probabilities then follow the prefix.
 
 Audio length. Both processors pass audio through transformers' WhisperFeatureExtractor, which by default truncates to
 its n_samples = chunk_length x 16 kHz: Qwen3-Omni's preprocessor config sets no chunk_length, so the default 30 s
@@ -66,7 +69,8 @@ def _lcp(seqs: list[list[int]]) -> int:
 
 
 class QwenOmniHF:
-    def __init__(self, name: str, device_map: str = "gpu", max_letters: int = 5, audio_max_s: float = 0.0):
+    def __init__(self, name: str, device_map: str = "gpu", max_letters: int = 5, audio_max_s: float = 0.0,
+                 adapter: str = "", answer_prefix: str = ""):
         import torch
         import transformers
 
@@ -84,6 +88,11 @@ class QwenOmniHF:
         self.model = thinker.from_pretrained(self.model_id, config=cfg.thinker_config, revision=self.revision,
                                              local_files_only=True, torch_dtype=torch.bfloat16, device_map=dm,
                                              attn_implementation="sdpa", **extra).eval()
+        self.adapter = adapter
+        self.answer_prefix = answer_prefix  # teacher-forced start of the assistant turn (e.g. "Answer:")
+        if adapter:  # a LoRA adapter on the thinker (e.g. avgen_train), merged into the weights for inference
+            from peft import PeftModel
+            self.model = PeftModel.from_pretrained(self.model, adapter).merge_and_unload().eval()
         pkw = {"use_fast": True} if name == "qwen25" else {}
         self.proc = getattr(transformers, spec["processor"]).from_pretrained(
             self.model_id, revision=self.revision, local_files_only=True, **pkw)
@@ -120,7 +129,7 @@ class QwenOmniHF:
         content.append({"type": "text", "text": user_text})
         conv = [{"role": "system", "content": [{"type": "text", "text": SYSTEM}]}, {"role": "user", "content": content}]
         t = self.proc.apply_chat_template(conv, add_generation_prompt=True, tokenize=False)
-        return t[0] if isinstance(t, list) else t
+        return (t[0] if isinstance(t, list) else t) + self.answer_prefix
 
     def process(self, rendered: str, setting: str, media: dict | None) -> dict:
         kw = dict(text=[rendered], return_tensors="pt", padding=False)

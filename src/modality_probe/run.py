@@ -25,6 +25,7 @@ import argparse
 import json
 import os
 import random
+import re
 import site
 import socket
 import sys
@@ -74,6 +75,22 @@ def load_items(bench: str, args) -> tuple[list[dict], list[dict]]:
         else:
             kept.append({**it, "dur": info["dur"]})
     return sorted(kept, key=lambda it: it["id"]), dropped
+
+
+def resolve_adapter(spec: str) -> str:
+    """--adapter value -> adapter dir. pick:<dirA>|<dirB>:<step> or pick:<dirA>+<dirB>:<step> (two copies of one
+    training run): the copy whose final checkpoint ckpt/step_2837 was written first (else the first with
+    ckpt/step_<step>), its ckpt/step_<step>."""
+    if not spec.startswith("pick:"):
+        return spec
+    dirs, step = spec[5:].rsplit(":", 1)
+    cands = [Path(d) for d in re.split(r"[|+]", dirs)]  # "+" for command lines that pass through a shell
+    done = sorted((c / "ckpt" / "step_2837").stat().st_mtime for c in cands if (c / "ckpt" / "step_2837").is_dir())
+    for c in sorted(cands, key=lambda c: (c / "ckpt" / "step_2837").stat().st_mtime
+                    if (c / "ckpt" / "step_2837").is_dir() else float("inf")):
+        if (c / "ckpt" / f"step_{step}").is_dir():
+            return str(c / "ckpt" / f"step_{step}")
+    raise SystemExit(f"no checkpoint step_{step} in {dirs} (finished copies: {len(done)})")
 
 
 def decode_media(it: dict) -> dict:
@@ -135,6 +152,12 @@ def main() -> None:
     ap.add_argument("--audio-max-s", type=float, default=0.0,
                     help="cut the audio to this many seconds (0 = the whole clip; the processors' own 30 s / 300 s "
                          "truncation is always off, see qwen_omni_hf.py)")
+    ap.add_argument("--adapter", default="", help="LoRA adapter dir for the thinker (peft), or "
+                    "pick:<dirA>|<dirB>:<step> = <dir>/ckpt/step_<step> of the run whose final checkpoint is oldest")
+    ap.add_argument("--answer-prefix", default="", help="teacher-forced start of the assistant turn, e.g. 'Answer:' "
+                    "(direct answers from models trained to write a chain first)")
+    ap.add_argument("--tag", default="", help="model label in rows and logs (default: --model)")
+    ap.add_argument("--pydeps", default=os.environ.get("SFT_PYDEPS"), help="site dir with peft (for --adapter)")
     ap.add_argument("--device-map", choices=["gpu", "auto"], default="gpu")
     ap.add_argument("--part", type=int, default=0, help="array task: items[part::nparts] (full runs, no --limit)")
     ap.add_argument("--nparts", type=int, default=1)
@@ -147,6 +170,8 @@ def main() -> None:
     benches = [b for b in args.benches.split(",") if b]
     settings = [s for s in args.settings.split(",") if s]
     assert set(settings) <= set(SETTINGS) and all(b in items_mod.CONVERTERS for b in benches), (settings, benches)
+    if args.pydeps:
+        site.addsitedir(args.pydeps)
     if args.packages:
         site.addsitedir(args.packages)
         sys.path[:] = [args.packages] + [p for p in sys.path if p != args.packages]
@@ -166,19 +191,23 @@ def main() -> None:
 
     from modality_probe.qwen_omni_hf import QwenOmniHF
     t0 = time.monotonic()
-    be = QwenOmniHF(args.model, args.device_map, audio_max_s=args.audio_max_s)
+    adapter = resolve_adapter(args.adapter)
+    tag = args.tag or args.model
+    be = QwenOmniHF(args.model, args.device_map, audio_max_s=args.audio_max_s, adapter=adapter,
+                    answer_prefix=args.answer_prefix)
     import torch
     gpu = torch.cuda.get_device_name(0)
     print(f"loaded {be.model_id}@{be.revision[:8]} in {time.monotonic() - t0:.0f}s on {gpu}", flush=True)
     if args.shard == 0 and args.part == 0:
         cfg = {**{k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()}, "model_id": be.model_id,
                "revision": be.revision, **be.versions, "gpu": gpu, "decoding": "greedy",
+               "adapter_resolved": adapter, "tag": tag,
                "letter_p": 'softmax over the vocabulary at the first answer step; p("X") + p(" X"), renormalised over '
                            "the k letters (diagnostic)",
                "media": "av interleaved (use_audio_in_video); v same frames no audio; a same audio no frames; t none"}
         (out / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
 
-    tag = (f"{args.model}_p{args.part}of{args.nparts}_s{args.shard}of{args.nshards}_"
+    ftag = (f"{tag}_p{args.part}of{args.nparts}_s{args.shard}of{args.nshards}_"
            f"{os.environ.get('SLURM_JOB_ID', 'local')}_{os.environ.get('SLURM_RESTART_COUNT', '0')}")
     rng = random.Random(args.order_seed)
     passes = [(args.orders, not args.no_reuse, None)]
@@ -191,9 +220,9 @@ def main() -> None:
             folder = out / b
             done = read_done(folder)
             its = work[b] if first_n is None else work[b][:first_n]
-            todo = [i for i in its if any((args.model, i["id"], s, mode) not in done for s in settings)]
+            todo = [i for i in its if any((tag, i["id"], s, mode) not in done for s in settings)]
             print(f"[{mode}] {b}: {len(todo)} of {len(its)} items to do", flush=True)
-            fh = (folder / f"rows_{tag}.jsonl").open("a")
+            fh = (folder / f"rows_{ftag}.jsonl").open("a")
             futs = {}  # decode the next two clips on CPU threads while the GPU works
             for j, it in enumerate(todo):
                 for jj in range(j, min(j + 3, len(todo))):
@@ -208,7 +237,7 @@ def main() -> None:
                 orders = (orders_for(order_spec, k, it["n_fixed"], rng) if it["fmt"] == "mc"
                           else yn_orders(order_spec, len(YN_FORMS)))
                 for s in settings:
-                    if (args.model, it["id"], s, mode) in done:
+                    if (tag, it["id"], s, mode) in done:
                         continue
                     texts = [user_text(it, s, o) for o in orders]
                     try:
@@ -216,7 +245,7 @@ def main() -> None:
                                                 args.order_batch, args.verify_tokens)
                     except (ValueError, torch.OutOfMemoryError) as e:  # too long for the context, or OOM: log, go on
                         torch.cuda.empty_cache()
-                        fail = {"model": args.model, "bench": b, "item_id": it["id"], "setting": s, "mode": mode,
+                        fail = {"model": tag, "bench": b, "item_id": it["id"], "setting": s, "mode": mode,
                                 "dur": it["dur"], "error": f"{type(e).__name__}: {str(e)[:300]}",
                                 "job": os.environ.get("SLURM_JOB_ID")}
                         with open(folder / "failures.jsonl", "a") as ff:
@@ -234,8 +263,8 @@ def main() -> None:
                         else:
                             picked = parse_yn(r["gen"])
                             slot, correct, gold_slot = picked, picked == it["gold"], None
-                        row = {"model": args.model, "bench": b, "item_id": it["id"], "task_type": it["task_type"],
-                               "cluster": it.get("cluster"),
+                        row = {"model": tag, "adapter": adapter, "bench": b, "item_id": it["id"],
+                               "task_type": it["task_type"], "cluster": it.get("cluster"),
                                "setting": s, "mode": mode, "order_spec": order_spec, "reuse": reuse,
                                "order_idx": oi, "n_orders": len(orders), "order": list(o), "k": k,
                                "n_fixed": it["n_fixed"], "gold": it["gold"], "gold_slot": gold_slot,

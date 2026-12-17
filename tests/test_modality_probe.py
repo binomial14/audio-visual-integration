@@ -64,6 +64,12 @@ class TestParse(unittest.TestCase):
                         ("I choose option C.", 2), ("The correct choice is **A**", 0)]:
             self.assertEqual(self.mc(s), want, s)
 
+    def test_chain_then_answer(self):
+        self.assertEqual(self.mc("The bark is the 2nd sound, when the blue ball lands. Answer: B."), 1)
+        self.assertEqual(self.mc("A ball lands first... so the answer: red. Answer: (D)"), 3)
+        self.assertEqual(self.mc("You hear it at 2 s. Answer: yellow."), 3)
+        self.assertEqual(self.mc("Answer: C"), 2)
+
     def test_hedged(self):
         for s, want in [("Hmm, I'd say it's D. What do you", 3), ("Hmm, let me think. It's C. What do", 2),
                         ("Hmm, I'd go with B. What do you think", 1), ("I think it's D. What do you think?", 3),

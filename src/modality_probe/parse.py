@@ -1,6 +1,7 @@
 """Parse a short generated answer into an option slot (multiple choice) or yes / no.
 
-Multiple choice, in this order (first rule that fires wins):
+Multiple choice. A reply containing "Answer:" is first parsed from the text after its last "Answer:" (reasoning
+replies: "<chain> ... Answer: B."); otherwise, or if that fails, in this order (first rule that fires wins):
   1. the whole reply is one letter, optionally wrapped or punctuated: "B", "b", "B.", "(B)", "**B**", "[B]", "B)"
   2. the reply starts with an upper-case letter followed by a delimiter: "B. text", "B) text", "(B) text", "B: text",
      "B, text", "B\n..." (not "A red ball": an upper-case letter followed by a space and a word is not taken)
@@ -32,6 +33,12 @@ def parse_mc(text: str, shown: list[str]) -> int | None:
     k = len(shown)
     letters = LETTERS[:k]
     t = text.strip()
+    # a reasoning reply ("<chain> ... Answer: B."): parse what follows the last "Answer:"
+    tail = list(re.finditer(r"(?i)\banswer\s*:", t))
+    if tail and tail[-1].end() < len(t):
+        got = parse_mc(t[tail[-1].end():], shown)
+        if got is not None:
+            return got
     m = re.fullmatch(_WRAP + r"([A-Ha-h])" + _TAIL, t)
     if m:
         L = m.group(1).upper()
