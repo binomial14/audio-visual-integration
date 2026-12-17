@@ -380,6 +380,31 @@ class TestScalingChanges(unittest.TestCase):
         self.assertIn('fiddle', vocab.synonyms('playing violin, fiddle'))
 
 
+class TestCaps(unittest.TestCase):
+    def test_family_cap(self):
+        its = []
+        for f, n in (('visible_ever', 800), ('heard_visible', 150), ('cross_order', 100), ('seen_at', 50),
+                     ('when_heard', 40), ('source_at_t', 30), ('heard_when_appears', 10)):
+            its += [{'family': f, 'split': 'train', 'kept': True, 'discard_reason': None} for _ in range(n)]
+        its += [{'family': 'visible_ever', 'split': 'test', 'kept': True, 'discard_reason': None} for _ in range(500)]
+        rep = generate.family_cap(its, share=0.2)
+        kept = Counter(i['family'] for i in its if i['kept'] and i['split'] == 'train')
+        total = sum(kept.values())
+        self.assertLessEqual(max(kept.values()) / total, 0.2 + 1e-6 + 1 / total)
+        self.assertEqual(kept['seen_at'], 50)
+        self.assertEqual(sum(1 for i in its if i['split'] == 'test' and i['kept']), 500)  # test pool untouched
+        self.assertEqual(rep['train']['before']['visible_ever'], 800)
+        two = [{'family': f, 'split': 'train', 'kept': True, 'discard_reason': None} for f in ('a', 'b') for _ in range(9)]
+        self.assertIsNone(generate.family_cap(two, share=0.2)['train']['cap'])  # infeasible: left as is
+        self.assertTrue(all(i['kept'] for i in two))
+
+    def test_urbansas_offscreen_rule(self):
+        from avgen.converters import urbansas_offscreen_src
+        car = Event('v3', 'V', 'car', 8.0, 10.0)  # magallanes0308_04_18: car track 3 on screen 8-9.5 s (+0.5)
+        self.assertIsNone(urbansas_offscreen_src(7.998, 10.0, [car]))
+        self.assertEqual(urbansas_offscreen_src(2.0, 6.0, [car]), OFFSCREEN)
+
+
 class TestSplits(unittest.TestCase):
     def test_groups_and_fraction(self):
         from avgen import splits

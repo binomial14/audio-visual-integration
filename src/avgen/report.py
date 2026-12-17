@@ -107,6 +107,14 @@ def write(d: Path, samples_per: int = 3, seed: int = 0) -> None:
                '', _md_table(['family', 'source', 'split', 'answer values', 'cue = answer before cap',
                               'after cap'], cue_rows), '']
     out['cue_cap'] = {g: r['cue_cap'] for g, r in st['balance'].items() if r.get('cue_cap')}
+    for sp, r in (st.get('family_cap') or {}).items():
+        if r['cap'] is None:
+            md += [f"Family cap ({sp}): {r['note']}", '']
+            continue
+        md += [f"Family cap ({sp}): no family above {r['share']:.0%} of the {sp} pool -> at most {r['cap']} items per "
+               'family. Before -> after: ' + ', '.join(f"{f} {r['before'][f]}->{r['after'][f]}"
+                                                       for f in FAM_ORDER if f in r['before']), '']
+    out['family_cap'] = st.get('family_cap')
 
     # 4. streams, chains, negatives
     md += ['## 4. Streams, chain length, negatives (kept items)', '']

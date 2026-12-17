@@ -278,6 +278,40 @@ def balance(items: list[dict], seed: int = 0, min_n: int = 3, ratio: float = 1.5
     return report
 
 
+def family_cap(items: list[dict], share: float = 0.2, splits: tuple = ('train',), seed: int = 0) -> dict:
+    """No family may exceed `share` of the kept items of a split (default: the train pool only). Finds the largest
+    per-family count c with c <= share * sum_f min(n_f, c) (fixed-point iteration from the largest family), then keeps a
+    random c items of each larger family (discard_reason 'family_cap'). Random removal keeps each family's answer
+    balance in expectation. Returns per-split before/after counts."""
+    rng = random.Random(seed)
+    report = {}
+    for sp in splits:
+        by = defaultdict(list)
+        for it in items:
+            if it['kept'] and it['split'] == sp:
+                by[it['family']].append(it)
+        if not by:
+            continue
+        n = {f: len(v) for f, v in by.items()}
+        if len(n) * share < 1:  # fewer than 1/share families: the cap cannot be met, leave the split as is
+            report[sp] = {'share': share, 'cap': None, 'before': n, 'after': n, 'note': 'infeasible: too few families'}
+            continue
+        c = float(max(n.values()))
+        for _ in range(200):
+            c2 = share * sum(min(k, c) for k in n.values())
+            if abs(c2 - c) < 0.5:
+                break
+            c = c2
+        cap = int(c)
+        for f, v in by.items():
+            if len(v) > cap:
+                rng.shuffle(v)
+                for it in v[cap:]:
+                    it['kept'], it['discard_reason'] = False, 'family_cap'
+        report[sp] = {'share': share, 'cap': cap, 'before': n, 'after': {f: min(k, cap) for f, k in n.items()}}
+    return report
+
+
 LETTERS = 'ABCD'
 
 

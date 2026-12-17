@@ -320,6 +320,16 @@ def split_urbansas(rows: list[dict], test_frac: float = 0.2, seed: int = 0) -> d
     return out
 
 
+def urbansas_offscreen_src(a: float, b: float, tracks: list[Event]) -> str | None:
+    """An Urbansas 'offscreen' sound counts as off-screen only if no vehicle track (any class: 'vehicle' covers car,
+    bus, motorbike, truck) is visible at any time during [a, b]; otherwise its source is ambiguous (None).
+    Example: magallanes0308_04_18, off-screen sound 8.0-10 s while car track 3 is on screen 8-9.5 s."""
+    if any(v.start < b and a < v.end for v in tracks):
+        SKIPPED['urbansas_offscreen_with_visible_vehicle'] = SKIPPED.get('urbansas_offscreen_with_visible_vehicle', 0) + 1
+        return None
+    return OFFSCREEN
+
+
 def urbansas(root: Path, n_per_split: int | None = None, seed: int = 0) -> tuple[list[Table], dict]:
     d = root / 'urbansas' / 'extracted'
     vrows = list(csv.DictReader(open(d / 'annotations' / 'video_annotations.csv')))
@@ -355,8 +365,8 @@ def urbansas(root: Path, n_per_split: int | None = None, seed: int = 0) -> tuple
                                          key=lambda r: (float(r['start']), r['label']))):
                 c = vocab.URBANSAS[r['label']]
                 a, b = float(r['start']), float(r['end'])
-                if c == 'vehicle':
-                    src = OFFSCREEN
+                if c == 'vehicle':  # labelled off-screen: trust it only if no vehicle track is on screen meanwhile
+                    src = urbansas_offscreen_src(a, b, V)
                 else:  # heuristic link: the unique track of the same class that is visible when the sound starts
                     m = [v for v in V if v.cls == c and v.start <= a < v.end]
                     src = m[0].id if len(m) == 1 else None
