@@ -178,7 +178,7 @@ def main() -> None:
                     continue
                 k = len(it['mc']['options']) if it.get('mc') else 0
                 res, _ = model.run_group([prompt(it)], 't', None, k, a.max_new, reuse=False, order_batch=1)
-                gen = model.tok.decode(res[0]['gen_ids'], skip_special_tokens=True).strip()
+                gen = res[0]['gen'].strip()  # run_group decodes gen_ids into 'gen'
                 f.write(json.dumps({'id': it['id'], 'family': it['family'], 'source': it['source'],
                                     'template': it['template'], 'mc': bool(it.get('mc')),
                                     'n_options': k, 'question': it['question'], 'gen': gen,
