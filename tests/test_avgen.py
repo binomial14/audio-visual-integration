@@ -63,13 +63,22 @@ def vgg_toy() -> Table:
                  {'A': True, 'V': True})
 
 
+def unav_toy() -> Table:
+    """12 s, audio-visual events only (each heard and seen): dog 1-3, car 5-6.5, dog 8-9.5, siren 10-11.5."""
+    ev = []
+    for i, (c, a, b) in enumerate([('dog', 1.0, 3.0), ('car', 5.0, 6.5), ('dog', 8.0, 9.5), ('siren', 10.0, 11.5)]):
+        ev += [Event(f'v{i}', 'V', c, a, b), Event(f'a{i}', 'A', c, a, b, src=f'v{i}')]
+    return Table('unav100/toy', 'unav100', 'train', 'train', 'toyvideo01', {'video': 'x.mp4'}, 12.0, ev,
+                 {'A': False, 'V': False})
+
+
 def ms3_static_toy() -> Table:
     tb = s4_toy('right')
     tb.id, tb.source = 'avsbench_ms3/static', 'avsbench_ms3'
     return tb
 
 
-ALL = [llp_toy, ava_toy, urbansas_toy, s4_toy, ms3_toy, ms3_static_toy, vgg_toy]
+ALL = [llp_toy, ava_toy, urbansas_toy, s4_toy, ms3_toy, ms3_static_toy, vgg_toy, unav_toy]
 
 
 def run_family(name: str, tb: Table) -> dict:
@@ -414,6 +423,70 @@ class TestCaps(unittest.TestCase):
         car = Event('v3', 'V', 'car', 8.0, 10.0)  # magallanes0308_04_18: car track 3 on screen 8-9.5 s (+0.5)
         self.assertIsNone(urbansas_offscreen_src(7.998, 10.0, [car]))
         self.assertEqual(urbansas_offscreen_src(2.0, 6.0, [car]), OFFSCREEN)
+
+
+class TestV3(unittest.TestCase):
+    def ans(self, name, tb, key):
+        return run_family(name, tb)[repr(key)][1]
+
+    def test_new_depth3_families(self):
+        tb = unav_toy()
+        self.assertEqual(self.ans('between_events', tb, ('dog', 'siren')), 'car')
+        self.assertNotIn(repr(('dog', 'car')), run_family('between_events', tb))  # nothing in between
+        self.assertEqual(self.ans('count_occurrences', tb, 'dog'), 2)
+        self.assertEqual(self.ans('after_ends', tb, 'dog'), 'car')
+        self.assertEqual(self.ans('after_ends', tb, 'car'), 'dog')
+        _, _, trace, _ = run_family('between_events', tb)[repr(('dog', 'siren'))]
+        self.assertEqual([t['stream'] for t in trace], ['A', 'A', 'V'])
+        self.assertEqual(trace[2]['fact'], 'Between 3 and 10 s the screen shows a car.')
+        # LLP: the dog barks a second time while no dog is on screen -> only the first counts
+        self.assertEqual(self.ans('count_occurrences', llp_toy(), 'dog'), 1)
+
+    def test_new_family_negatives(self):
+        tb = unav_toy()
+        fam = BY_NAME['count_occurrences']
+        c, val, trace, outs = run_family('count_occurrences', tb)[repr('dog')]
+        types = [t for t, _ in fam.negs(tb, c, outs, random.Random(0))]
+        self.assertIn('slip', types)
+        fam = BY_NAME['after_ends']
+        c, val, trace, outs = run_family('after_ends', tb)[repr('car')]
+        negs = fam.negs(tb, c, outs, random.Random(0))
+        v2, _, _ = execute(c['program'], tb, dict(negs)['wrong_time'])
+        self.assertEqual(v2, 'siren')
+
+    def test_no_mirrored_cross_order(self):
+        tb = unav_toy()
+        keys = [c['key'] for c in BY_NAME['cross_order'].cands(tb)]
+        pairs = [tuple(sorted(k)) for k in keys]
+        self.assertEqual(len(pairs), len(set(pairs)))
+        self.assertTrue(all(x != y for x, y in keys))
+        self.assertEqual(len(pairs), 3)  # dog-car, dog-siren, car-siren, one orientation each
+
+    def test_size_aware_balance(self):
+        its = []
+        for v, n in (('a', 900), ('b', 300), ('c', 120), ('d', 8), ('e', 4)):  # two rare values in a big group
+            its += [{'family': 'seen_at', 'source': 'llp', 'split': 'train', 'answer_type': 'class',
+                     'balance_key': v, 'cue_match': None} for _ in range(n)]
+        rep = generate.balance(its, min_frac=0.01, big_group=500, max_discard_big=0.95)['seen_at|llp|train']
+        self.assertEqual(rep['min_n'], 14)  # ceil(1% of 1332)
+        self.assertEqual(rep['status'], 'ok')
+        kept = Counter(i['balance_key'] for i in its if i['kept'])
+        self.assertEqual(kept, Counter({'a': 180, 'b': 180, 'c': 120}))
+        old = [dict(i, kept=None) for i in its]  # the previous rule (min_n 3, max discard 0.85) drops the group
+        rep_old = generate.balance(old, min_frac=0, big_group=10 ** 9)['seen_at|llp|train']
+        self.assertTrue(rep_old['status'].startswith('unbalanceable'))
+
+    def test_wording(self):
+        from avgen import vocab
+        self.assertEqual(vocab.seen('thunder'), 'thunder')
+        self.assertEqual(vocab.heard('raining'), 'rain')
+        self.assertEqual(vocab.seen('playing badminton'), 'someone playing badminton')
+        self.assertEqual(vocab.seen('dog howling'), 'a dog howling')
+        tb = unav_toy()
+        tb.events = [Event('v0', 'V', 'people sneezing', 2.0, 4.0)]
+        self.assertEqual(execute([{'op': 'nth', 'stream': 'V', 'args': {'stream': 'V', 'cls': 'people sneezing',
+                                                                         'k': 1}}], tb)[1][0]['fact'],
+                         'People sneezing first appear on screen at 2 s.')
 
 
 class TestSplits(unittest.TestCase):

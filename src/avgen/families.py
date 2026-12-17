@@ -6,7 +6,8 @@ AVSBench S4 in none (almost every sounding object is centred; see the full-run r
 
 depth 1 (grounding): when_heard, seen_at, visible_ever, where_sounding
 depth 2: seen_when_heard, heard_when_appears, heard_visible, source_at_t, cross_order
-depth 3: next_source_pos, count_heard_not_seen, same_source_first_last
+depth 3: next_source_pos, count_heard_not_seen, same_source_first_last, between_events, count_occurrences,
+         after_ends (the last three added 2026-12-16 for audio-visual event tables such as UnAV-100)
 
 Negative types made here: wrong_stream, wrong_time, wrong_source, slip. text_prior and right_answer_wrong_chain are
 added generically in generate.py.
@@ -14,6 +15,7 @@ added generically in generate.py.
 from __future__ import annotations
 
 import random
+import zlib
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -322,11 +324,20 @@ def cross_order_cands(tb):
     out = []
     for x in _sound_classes(tb):
         for y in classes(tb, 'V'):
+            if tb.source == 'unav100' and (x == y or not _keep_orientation(tb.clip, x, y)):
+                continue  # A and V events coincide: (x, y) and (y, x) mirror each other, keep one per pair
             if timed(tb, 'V', y):
                 out.append({'slots': {'sound_x': vocab.heard(x), 'seen_y': vocab.seen(y)}, 'key': (x, y),
                             'program': [S('nth', 'A', stream='A', cls=x, k=1), S('nth', 'V', stream='V', cls=y, k=1),
                                         S('order', None, t1='$0.start', t2='$1.start')]})
     return out
+
+
+def _keep_orientation(clip: str, x: str, y: str) -> bool:
+    """Deterministic coin flip per unordered pair, so that kept orientations (and answers) are about half each way."""
+    a, b = sorted((x, y))
+    flip = zlib.crc32(f'{clip}|{a}|{b}'.encode()) & 1
+    return (x == a) == bool(flip)
 
 
 def cross_order_negs(tb, cand, outs, rng):
@@ -423,6 +434,72 @@ def same_source_negs(tb, cand, outs, rng):
     return n
 
 
+def between_cands(tb):
+    out = []
+    firsts = {c: timed(tb, 'A', c)[0] for c in _sound_classes(tb)}
+    for x, ex in firsts.items():
+        for y, ey in firsts.items():
+            if x != y and ey.start - ex.end >= min_gap(tb):
+                out.append({'slots': {'sound_x': vocab.heard(x), 'sound_y': vocab.heard(y)}, 'key': (x, y),
+                            'program': [S('nth', 'A', stream='A', cls=x, k=1), S('nth', 'A', stream='A', cls=y, k=1),
+                                        S('between', 'V', stream='V', t1='$0.end', t2='$1.start', exclude=[x, y])]})
+    return out
+
+
+def between_negs(tb, cand, outs, rng):
+    ex, ey, gold = outs
+    n = []
+    outside = [e for e in timed(tb, 'V') if e.cls not in (gold, *cand['key']) and (e.end <= ex.end or e.start >= ey.start)]
+    if outside:  # an event from before the first sound or after the second one
+        o = min(outside, key=lambda e: (min(abs(e.end - ex.end), abs(e.start - ey.start)), e.id))
+        n.append(('wrong_time', {2: {'out': o.cls}}))
+    n.append(('wrong_stream', {2: {'args': {'stream': 'A'}}}))
+    c2 = _longest_other(tb, 'V', gold)
+    if c2 is not None and c2 not in cand['key']:
+        n.append(('wrong_stream', {2: {'out': c2}}))  # the most visible thing overall, ignoring the interval
+    return n
+
+
+def count_occ_cands(tb):
+    return [{'slots': {'sound': vocab.heard(c), 'seen': vocab.seen(c)}, 'key': c,
+             'program': [S('occurrences', 'A', stream='A', cls=c), S('visible_only', 'V', items='$0'),
+                         S('count', None, items='$1')]} for c in _sound_classes(tb)]
+
+
+def count_occ_negs(tb, cand, outs, rng):
+    occ, vis, k = outs
+    n = []
+    if len(occ) != k:
+        n.append(('wrong_stream', {1: {'out': occ}}))  # counts every time it is heard, seen or not
+    first_half = [e for e in occ if e.start < tb.duration / 2]
+    if 0 < len(first_half) < len(occ):
+        n.append(('wrong_time', {0: {'out': first_half}}))  # stops watching half-way
+    n.append(('slip', {2: {'out': k + 1 if k <= 1 else k + rng.choice([-1, 1])}}))
+    return n
+
+
+def after_ends_cands(tb):
+    return [{'slots': {'sound': vocab.heard(c)}, 'key': c,
+             'program': [S('nth', 'A', stream='A', cls=c, k=1),
+                         S('next_after', 'A', stream='A', t='$0.end', min_after=0, exclude='$0.id', exclude_cls=c),
+                         S('source_of', 'V', ev='$1'), S('class_of', 'V', ent='$2')]} for c in _sound_classes(tb)]
+
+
+def after_ends_negs(tb, cand, outs, rng):
+    cue, nxt, src, gold = outs
+    n = []
+    later = [e for e in timed(tb, 'A') if e.start > nxt.start and e.cls not in (gold, cue.cls)]
+    if later:
+        n.append(('wrong_time', {1: {'out': later[0]}}))  # skips the next event
+    earlier = [e for e in timed(tb, 'A') if e.end <= cue.start and e.cls not in (gold, cue.cls)]
+    if earlier:
+        n.append(('wrong_time', {1: {'out': earlier[-1]}}))  # the event before the cue instead of after it
+    vis = [e for e in active(tb, 'V', nxt.start) if e.cls not in (gold, cue.cls)]
+    if vis:
+        n.append(('wrong_source', {2: {'out': sorted(vis, key=lambda e: e.id)[0]}}))  # something else on screen then
+    return n
+
+
 # ------------------------------------------------------------------------------------------------ registry
 FAMILIES: list[Family] = [
     Family('when_heard', 1, 'time', None, ('llp', 'ava', 'unav100'), {
@@ -491,5 +568,19 @@ FAMILIES: list[Family] = [
         'ava': ['Is the person who speaks first also the person who speaks last?',
                 'Does the same person speak both first and last in this clip?']},
         same_source_cands, same_source_negs),
+    Family('between_events', 3, 'class', 'V', ('llp', 'unav100'), {
+        'default': ['After {sound_x} stops and before {sound_y} starts, what is shown on screen?',
+                    'What can you see between the end of {sound_x} and the start of {sound_y}?'],
+        'unav100': ['Between the end of {sound_x} and the start of {sound_y}, what other event can you see and hear?',
+                    'What happens on screen after {sound_x} stops and before {sound_y} begins?']},
+        between_cands, between_negs),
+    Family('count_occurrences', 3, 'count', None, ('llp', 'unav100'), {
+        'default': ['How many separate times do you hear {sound} while its source is on screen?',
+                    'Count the times {sound} is both heard and seen in this clip.']},
+        count_occ_cands, count_occ_negs),
+    Family('after_ends', 3, 'class', 'V', ('llp', 'unav100'), {
+        'default': ['When {sound} first stops, what do you see making the next sound?',
+                    'Right after {sound} first ends, what is the next thing you both hear and see?']},
+        after_ends_cands, after_ends_negs),
 ]
 BY_NAME = {f.name: f for f in FAMILIES}

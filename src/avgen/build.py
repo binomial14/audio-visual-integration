@@ -105,7 +105,8 @@ def cmd_items(a) -> None:
     items, st = generate.generate(tabs, seed=a.seed, per_clip=a.per_clip, max_neg=a.max_neg)
     t1 = time.time()
     st['balance'] = generate.balance(items, seed=a.seed, min_n=a.min_n, ratio=a.ratio, max_discard=a.max_discard,
-                                     cue_cap=not a.no_cue_cap)
+                                     cue_cap=not a.no_cue_cap, min_frac=a.min_frac, big_group=a.big_group,
+                                     max_discard_big=a.max_discard_big)
     st['family_cap'] = generate.family_cap(items, share=a.family_cap, seed=a.seed) if a.family_cap < 1 else None
     generate.add_mc(items, share=a.mc_share, seed=a.seed)
     t2 = time.time()
@@ -157,6 +158,10 @@ def main() -> None:
             p.add_argument('--min-n', type=int, default=3, help='balance: drop answer values with fewer items')
             p.add_argument('--ratio', type=float, default=1.5, help='balance: cap per value = ratio x rarest value')
             p.add_argument('--max-discard', type=float, default=0.85, help='balance: drop the group above this')
+            p.add_argument('--min-frac', type=float, default=0.01,
+                           help='balance: a value needs >= max(min_n, min_frac x group size) items')
+            p.add_argument('--big-group', type=int, default=500, help='balance: groups this large use --max-discard-big')
+            p.add_argument('--max-discard-big', type=float, default=0.95)
             p.add_argument('--no-cue-cap', action='store_true', help='do not cap cue-equals-answer items')
             p.add_argument('--family-cap', type=float, default=0.2,
                            help='max share of one family in the train pool (1 = off)')

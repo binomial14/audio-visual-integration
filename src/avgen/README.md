@@ -29,7 +29,9 @@ python -I src/avgen/build.py items  --output_dir OUT --seed 0
 python -I src/avgen/build.py report --output_dir OUT
 ```
 Defaults: <= 2 items per family per clip; <= 4 wrong-answer negatives per item, plus one right-answer-wrong-chain;
-balance `--min-n 3 --ratio 1.5 --max-discard 0.85`, cue-equals-answer cap on; MC view on 15% of the kept items.
+balance `--min-n 3 --min-frac 0.01 --ratio 1.5 --max-discard 0.85 --big-group 500 --max-discard-big 0.95` (an
+answer value needs >= max(3, 1% of its group) items; groups of >= 500 items may discard up to 95%), cue-equals-answer
+cap on, family cap 0.2 on the train pool (`--family-cap`); MC view on 15% of the kept items.
 CPU sbatch wrappers (not in git): `~/cv_workspace/trials/avgen/avgen_full.sbatch` (cut + build), `avgen_pool.sbatch`.
 
 ## Splits (user decisions 2026-12-16)
@@ -95,6 +97,13 @@ scipy (AVSBench masks only).
 | 3 | next_source_pos | cue -> next_after(A) -> source_of -> position | AVA, Urbansas |
 | 3 | count_heard_not_seen | heard(A) -> not_seen(V) -> count | LLP, Urbansas, VGGSounder |
 | 3 | same_source_first_last | nth(A,1) -> source_of; nth(A,-1) -> source_of -> same | AVA |
+| 3 | between_events | nth(A, X, 1), nth(A, Y, 1) -> between(V, end of X, start of Y) | LLP, UnAV-100 |
+| 3 | count_occurrences | occurrences(A, X) -> visible_only (V) -> count | LLP, UnAV-100 |
+| 3 | after_ends | nth(A, X, 1) -> next_after(A, end of X, other class) -> source_of -> class_of | LLP, UnAV-100 |
+
+On UnAV-100 (heard and seen events coincide) cross_order keeps one orientation per class pair (deterministic coin
+flip), so mirrored items do not appear; seen phrases keep the whole event ("a dog howling"); mass nouns and
+plural subjects are worded accordingly ("thunder", "people sneezing appear").
 
 Urbansas is used only in off-screen / position / count / order families (user decision 2026-12-16).
 

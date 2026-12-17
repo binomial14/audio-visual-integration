@@ -136,12 +136,13 @@ def op_position(tb: Table, ent: Event | str, t: float | None = None) -> str:
 
 
 def op_next_after(tb: Table, stream: str, t: float, cls: str = '*', min_after: float | None = None,
-                  exclude: str | None = None, exclude_src: str | None = None) -> Event:
+                  exclude: str | None = None, exclude_src: str | None = None, exclude_cls: str | None = None) -> Event:
     """The first event starting after t (ignoring event `exclude`, the cue, and events from source `exclude_src`). min_after: required gap after t
     (default 2 frame intervals). An event starting within half that gap before t makes "next" ambiguous."""
     g = min_gap(tb)
     min_after = g if min_after is None else min_after
-    evs = [e for e in timed(tb, stream, cls) if e.id != exclude and (exclude_src is None or e.src != exclude_src)]
+    evs = [e for e in timed(tb, stream, cls) if e.id != exclude and (exclude_src is None or e.src != exclude_src)
+           and (exclude_cls is None or e.cls != exclude_cls)]
     if any(t - g / 2 <= e.start <= t for e in evs):
         raise Invalid('gap', f'event starting around t={t}')
     nxt = [e for e in evs if e.start > t]
@@ -214,10 +215,57 @@ def op_start(tb: Table, ev: Event) -> float:
     return ev.start
 
 
+def op_between(tb: Table, stream: str, t1: float, t2: float, exclude: list | None = None) -> str:
+    """The single class (other than those in `exclude`) of the events that start inside (t1, t2) and end before
+    t2 plus half the gap. The interval must be >= 2 frame intervals long, and no excluded-class event may hide in it
+    being counted."""
+    g = min_gap(tb)
+    if t2 - t1 < g:
+        raise Invalid('gap', f'interval {t1}-{t2} too short')
+    inside = [e for e in timed(tb, stream) if e.start > t1 - g / 2 and e.start < t2 and e.end <= t2 + g / 2
+              and e.cls not in (exclude or [])]
+    crossing = [e for e in timed(tb, stream) if e.cls not in (exclude or []) and e not in inside
+                and e.start < t2 and e.end > t1]  # something running across a boundary: ambiguous
+    if crossing:
+        raise Invalid('boundary', f'{len(crossing)} event(s) cross the interval')
+    cls_set = {e.cls for e in inside}
+    if not cls_set:
+        raise Invalid('empty', f'nothing between {t1} and {t2}')
+    if len(cls_set) > 1:
+        raise Invalid('unique', f'{sorted(cls_set)} between {t1} and {t2}')
+    if any(not e.reliable for e in inside):
+        raise Invalid('unreliable', 'between')
+    return cls_set.pop()
+
+
+def op_occurrences(tb: Table, stream: str, cls: str) -> list:
+    """All occurrences of a class; consecutive ones must start >= 2 frame intervals apart (else not countable)."""
+    evs = timed(tb, stream, cls)
+    if not evs:
+        raise Invalid('absent', cls)
+    if any(b.start - a.start < min_gap(tb) for a, b in zip(evs, evs[1:])):
+        raise Invalid('gap', f'{cls} occurrences too close to count')
+    return evs
+
+
+def op_visible_only(tb: Table, items: list) -> list:
+    """The sounds whose source is on screen while they are heard."""
+    if any(e.src is None for e in items):
+        raise Invalid('link', 'unlinked sound')
+    return [e for e in items if e.src != OFFSCREEN]
+
+
+def op_class_of(tb: Table, ent: Event | str) -> str:
+    if ent == OFFSCREEN:
+        raise Invalid('link', 'off-screen source has no visible class')
+    return ent.cls
+
+
 OPS = {'nth': op_nth, 'what_at': op_what_at, 'event_at': op_event_at, 'source_of': op_source_of,
        'is_visible': op_is_visible, 'position': op_position, 'next_after': op_next_after, 'exists': op_exists,
        'heard': op_heard, 'not_seen': op_not_seen, 'count': op_count, 'order': op_order, 'same': op_same,
-       'start': op_start}
+       'start': op_start, 'between': op_between, 'occurrences': op_occurrences, 'visible_only': op_visible_only,
+       'class_of': op_class_of}
 
 
 # ------------------------------------------------------------------------------------------------ rendering
@@ -231,6 +279,10 @@ def _span(e: Event) -> str:
 
 def _where(p: str) -> str:
     return 'in the centre' if p == 'centre' else f'on the {p}'
+
+
+def _v(subject: str, singular: str, plural_form: str) -> str:
+    return plural_form if vocab.plural(subject) else singular
 
 
 def _list(xs: list[str]) -> str:
@@ -252,9 +304,10 @@ def render(op: str, args: dict, out: Any, tb: Table) -> str:
             if k == 1:
                 return f'You first hear {vocab.heard(e.cls)} {_span(e)}.'
             return f'You hear {vocab.heard(e.cls)} for the {ORD[k]} time {_span(e)}.'
+        what = vocab.seen(e.cls)
         if k == 1:
-            return f'{_cap(vocab.seen(e.cls))} first appears on screen at {fmt_t(e.start)} s.'
-        return f'{_cap(vocab.seen(e.cls))} appears on screen for the {ORD[k]} time at {fmt_t(e.start)} s.'
+            return f'{_cap(what)} first {_v(what, "appears", "appear")} on screen at {fmt_t(e.start)} s.'
+        return f'{_cap(what)} {_v(what, "appears", "appear")} on screen for the {ORD[k]} time at {fmt_t(e.start)} s.'
     if op == 'what_at':
         if args['stream'] == 'V':
             return f'At {fmt_t(args["t"])} s the screen shows {vocab.seen(out)}.'
@@ -288,13 +341,14 @@ def render(op: str, args: dict, out: Any, tb: Table) -> str:
         return f'The next sound starts at {fmt_t(out.start)} s: {thing}.'
     if op == 'exists':
         what = _cap(vocab.seen(args['cls']))
+        be = _v(what, 'is', 'are')
         if args.get('during') is not None:
             a, b = (fmt_t(x) for x in args['during'])
-            return f'{what} is {"not " if out == "no" else ""}on screen between {a} and {b} s.'
+            return f'{what} {be} {"not " if out == "no" else ""}on screen between {a} and {b} s.'
         if out == 'no':
-            return f'{what} is never on screen.'
+            return f'{what} {be} never on screen.'
         evs = timed(tb, 'V', args['cls'])
-        return f'{what} is on screen {_span(evs[0])}.' if evs else f'{what} is visible in the clip.'
+        return f'{what} {be} on screen {_span(evs[0])}.' if evs else f'{what} {be} visible in the clip.'
     if op == 'heard':
         if args['unit'] == 'class':
             return f'You hear {_list([vocab.heard(c) for c in out])}.' if out else 'You hear none of the labelled sounds.'
@@ -304,7 +358,9 @@ def render(op: str, args: dict, out: Any, tb: Table) -> str:
         if args['unit'] == 'class':
             if not out:
                 return 'Each of them is also seen on screen.'
-            return f'Of these, {_list([vocab.seen(c) for c in out])} never appear{"s" if len(out) == 1 else ""} on screen.'
+            names = [vocab.seen(c) for c in out]
+            verb = _v(names[0], 'appears', 'appear') if len(names) == 1 else 'appear'
+            return f'Of these, {_list(names)} never {verb} on screen.'
         if not out:
             return 'Every one of them comes from a vehicle on screen.'
         return f'Of these, the one{"s" if len(out) > 1 else ""} starting at {_list([fmt_t(e.start) for e in out])} s ' \
@@ -318,6 +374,24 @@ def render(op: str, args: dict, out: Any, tb: Table) -> str:
         return f'That is the same {noun}.' if out == 'yes' else f'Those are two different {"people" if noun == "person" else "ones"}.'
     if op == 'start':
         return f'So it starts at {fmt_t(out)} s.'
+    if op == 'between':
+        a, b = fmt_t(args['t1']), fmt_t(args['t2'])
+        if args['stream'] == 'V':
+            return f'Between {a} and {b} s the screen shows {vocab.seen(out)}.'
+        return f'Between {a} and {b} s you hear {vocab.heard(out)}.'
+    if op == 'occurrences':
+        n = len(out)
+        return f'You hear {vocab.heard(args["cls"])} {n} time{"s" if n != 1 else ""}, starting at ' \
+               f'{_list([fmt_t(e.start) for e in out])} s.'
+    if op == 'visible_only':
+        if len(out) == len(args['items']):
+            return 'Each time, its source is on screen.'
+        if not out:
+            return 'Its source is never on screen while it is heard.'
+        return f'Its source is on screen only for the one{"s" if len(out) > 1 else ""} starting at ' \
+               f'{_list([fmt_t(e.start) for e in out])} s.'
+    if op == 'class_of':
+        return f'So it is {vocab.seen(out)}.'
     raise KeyError(op)
 
 

@@ -219,10 +219,13 @@ def _unhash(v):
 
 
 def balance(items: list[dict], seed: int = 0, min_n: int = 3, ratio: float = 1.5,
-            max_discard: float = 0.85, cue_cap: bool = True) -> dict:
+            max_discard: float = 0.85, cue_cap: bool = True, min_frac: float = 0.01, big_group: int = 500,
+            max_discard_big: float = 0.95) -> dict:
     """Rejection sampling per (family, source, split): answer values seen fewer than min_n times are dropped; every
     other value is kept at most ceil(ratio * rarest) times (ratio 1 for yes/no and before/after). A group that would
     discard more than max_discard of its items, or has fewer than 2 values left, is dropped (not kept biased).
+    Size-aware: the threshold for a value is max(min_n, ceil(min_frac * group size)), so a handful of rare values
+    cannot set a tiny cap for a big group; groups with >= big_group items may discard up to max_discard_big.
     cue_cap: in families where the cue's class can be the answer (CUE_FAMILIES), the kept items whose answer equals
     the cue class are capped at 1/(number of kept answer values) of the group (excess -> 'cue_match_cap'); otherwise
     "the thing you hear is the thing you see" would answer them from the question text.
@@ -238,7 +241,9 @@ def balance(items: list[dict], seed: int = 0, min_n: int = 3, ratio: float = 1.5
             by[it['balance_key']].append(it)
         for v in by.values():
             rng.shuffle(v)
-        keep_vals = {k: v for k, v in by.items() if len(v) >= min_n}
+        n_min = max(min_n, math.ceil(min_frac * len(its)))
+        md = max_discard_big if len(its) >= big_group else max_discard
+        keep_vals = {k: v for k, v in by.items() if len(v) >= n_min}
         for k, v in by.items():
             if k not in keep_vals:
                 for it in v:
@@ -250,7 +255,7 @@ def balance(items: list[dict], seed: int = 0, min_n: int = 3, ratio: float = 1.5
         else:
             cap = math.ceil(r * min(len(v) for v in keep_vals.values()))
             kept = sum(min(len(v), cap) for v in keep_vals.values())
-            if 1 - kept / len(its) > max_discard:
+            if 1 - kept / len(its) > md:
                 status = f'unbalanceable: would discard {1 - kept / len(its):.0%}'
         for k, v in keep_vals.items():
             for i, it in enumerate(v):
@@ -273,6 +278,7 @@ def balance(items: list[dict], seed: int = 0, min_n: int = 3, ratio: float = 1.5
             cue = {'kept_before': len(kept), 'cue_match_before': len(match), 'n_values': n_vals,
                    'cue_match_after': min(allow, len(match)), 'kept_after': other + min(allow, len(match))}
         report['|'.join(g)] = {'n_in': len(its), 'n_kept': sum(1 for it in its if it['kept']), 'status': status,
+                               'min_n': n_min, 'max_discard': md,
                                'cue_cap': cue,
                                'values_in': {k: len(v) for k, v in sorted(by.items())},
                                'values_kept': {k: sum(1 for it in v if it['kept']) for k, v in sorted(by.items())}}

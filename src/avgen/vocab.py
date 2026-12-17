@@ -105,7 +105,23 @@ VGG = {
     'train wheels squealing': ('train wheels squealing', 'a train'), 'children shouting': ('children shouting', 'children'),
     'underwater bubbling': ('underwater bubbling', 'an underwater scene'), 'people whispering': ('people whispering', 'people whispering'),
     'vehicle horn': ('a vehicle horn', 'a vehicle'),
+    # UnAV-100 labels that the generic rule words badly (mass nouns, verb-first labels)
+    'thunder': ('thunder', 'thunder'), 'raining': ('rain', 'rain'),
+    'chainsawing trees': ('a chainsaw cutting trees', 'a chainsaw cutting trees'),
+    'driving buses': ('a bus driving', 'a bus driving'), 'driving motorcycle': ('a motorbike driving', 'a motorbike driving'),
+    'hair dryer drying': ('a hair dryer', 'someone using a hair dryer'),
+    'hammering nails': ('hammering', 'someone hammering nails'),
+    'vacuum cleaner cleaning floors': ('a vacuum cleaner', 'someone vacuuming the floor'),
+    'typing on computer keyboard': ('typing on a keyboard', 'someone typing on a keyboard'),
+    'singing choir': ('a choir singing', 'a choir singing'), 'striking bowling': ('bowling pins falling', 'someone bowling'),
+    'fireworks banging': ('fireworks', 'fireworks'), 'people battle cry': ('a battle cry', 'people shouting a battle cry'),
+    'kid speaking': ('a child speaking', 'a child speaking'), 'man speaking': ('a man speaking', 'a man speaking'),
+    'woman speaking': ('a woman speaking', 'a woman speaking'), 'auto racing': ('car racing', 'car racing'),
+    'beat boxing': ('beatboxing', 'someone beatboxing'), 'rope skipping': ('rope skipping', 'someone skipping rope'),
+    'tap dancing': ('tap dancing', 'someone tap dancing'), 'water burbling': ('water burbling', 'burbling water'), 'lawn mowing': ('a lawn mower', 'someone mowing a lawn'),
 }
+SPORTS = {'badminton', 'table tennis', 'tennis', 'volleyball'}
+MASS = {'thunder', 'rain', 'music', 'applause', 'wind', 'water', 'traffic', 'laughter', 'speech'}
 
 
 def _clean(label: str) -> str:
@@ -120,18 +136,27 @@ def _auto(cls: str) -> tuple[str, str, list[str]]:
     if base in VGG:
         h, s = VGG[base]
     elif base.startswith('playing '):
-        inst = base[len('playing '):]
-        h, s = _article(inst), 'someone playing ' + _article(inst)
-    else:
-        words = base.split()
-        head = ' '.join(w for w in words if not w.endswith('ing')) or base
-        h, s = _article(base), _article(head)
+        thing = base[len('playing '):]
+        if thing in SPORTS:
+            h, s = f'{thing} being played', f'someone playing {thing}'
+        else:
+            h, s = _article(thing), 'someone playing ' + _article(thing)
+    else:  # the seen phrase keeps the whole event ("a dog howling"), not just its subject
+        h = s = _article(base)
     parts = [x.strip() for x in re.split(r',|etc\.', cls) if x.strip()]
     return h, s, [base] + parts
 
 
 def _entry(cls: str) -> tuple[str, str, list[str]]:
     return CLASSES[cls] if cls in CLASSES else _auto(cls)
+
+
+def plural(phrase: str) -> bool:
+    """Whether a phrase takes a plural verb ('people clapping are', 'sea waves are', 'fireworks are')."""
+    w = phrase.lower().split()
+    if not w or w[0] in ('a', 'an', 'the', 'someone') or phrase.lower() in MASS:
+        return False
+    return w[0] in ('people', 'children', 'fireworks', 'cattle') or (w[-1].endswith('s') and not w[-1].endswith('ss'))
 
 
 def heard(cls: str) -> str:
@@ -153,7 +178,7 @@ def synonyms(cls: str) -> list[str]:
 
 def _article(x: str) -> str:
     w = x.split(' ')
-    if w[0] in ('a', 'an', 'the', 'people', 'someone', 'children') or w[0].endswith('ing') or (
+    if x in MASS or w[0] in ('a', 'an', 'the', 'people', 'someone', 'children') or w[0].endswith('ing') or (
             w[-1].endswith('s') and not w[-1].endswith('ss')):
         return x  # already determined, or plural
     return ('an ' if x[:1] in 'aeiou' else 'a ') + x
