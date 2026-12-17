@@ -30,7 +30,7 @@ def S(op: str, tag: str | None, **args) -> dict:
 
 
 @dataclass
-class Family:
+class Family:  # templates: {slot} fills a slot; [singular|plural:slot] agrees with that slot (generate.fill)
     name: str
     depth: int
     atype: str                 # answers.py answer type
@@ -503,19 +503,19 @@ def after_ends_negs(tb, cand, outs, rng):
 # ------------------------------------------------------------------------------------------------ registry
 FAMILIES: list[Family] = [
     Family('when_heard', 1, 'time', None, ('llp', 'ava', 'unav100'), {
-        'default': ['When do you first hear {sound}?', 'At what time is {sound} first heard?',
+        'default': ['When do you first hear {sound}?', 'At what time [is|are:sound] {sound} first heard?',
                     'How many seconds into the clip do you first hear {sound}?'],
         'ava': ['When does a person on screen first start speaking?',
                 'At what time does someone on screen first speak?'],
-        'unav100': ['When does {sound} first begin in the video?', 'At what time do you first hear {sound}?']},
+        'unav100': ['When [does|do:sound] {sound} first begin in the video?', 'At what time do you first hear {sound}?']},
         when_heard_cands, when_heard_negs),
     Family('seen_at', 1, 'class', 'V', ('llp', 'unav100'), {
         'default': ['What is on screen at {t} s?', 'At {t} s, what can you see in the video?'],
         'unav100': ['At {t} s, what on screen is making a sound?', 'What can you both see and hear at {t} s?']},
         seen_at_cands, seen_at_negs),
     Family('visible_ever', 1, 'yesno', None, ('llp', 'vggsounder'), {
-        'default': ['You can hear {sound} in this clip. Is {seen} ever shown on screen?',
-                    'Does {seen} appear on screen at any point in the clip?']},
+        'default': ['You can hear {sound} in this clip. [Is|Are:seen] {seen} ever shown on screen?',
+                    '[Does|Do:seen] {seen} appear on screen at any point in the clip?']},
         visible_ever_cands, visible_ever_negs),
     Family('where_sounding', 1, 'position', None, ('avsbench_ms3', 'ava'), {
         'default': ['Where in the frame is the thing making the sound: left, centre or right?',
@@ -525,14 +525,14 @@ FAMILIES: list[Family] = [
         where_sounding_cands, where_sounding_negs),
     Family('seen_when_heard', 2, 'class', 'V', ('llp', 'unav100'), {
         'default': ['What is on screen when you hear {sound} for the {ord} time?',
-                    'When {sound} is heard for the {ord} time, what can you see?']},
+                    'When {sound} [is|are:sound] heard for the {ord} time, what can you see?']},
         seen_when_heard_cands, seen_when_heard_negs, seen_when_heard_prior),
     Family('heard_when_appears', 2, 'class', 'A', ('llp', 'unav100'), {
-        'default': ['What do you hear when {seen} first appears on screen?',
-                    'At the moment {seen} first comes into view, what sound can you hear?']},
+        'default': ['What do you hear when {seen} first [appears|appear:seen] on screen?',
+                    'At the moment {seen} first [comes|come:seen] into view, what sound can you hear?']},
         heard_when_appears_cands, heard_when_appears_negs, heard_when_appears_prior),
     Family('heard_visible', 2, 'yesno', None, ('llp', 'urbansas'), {
-        'default': ['When you hear {sound} for the {ord} time, is its source visible on screen?',
+        'default': ['When you hear {sound} for the {ord} time, is [its|their:sound] source visible on screen?',
                     'The {ord} time you hear {sound}, can you see what is making the sound?'],
         'urbansas': ['Is the {ord} vehicle you hear visible on screen while you hear it?',
                      'Can you see the {ord} vehicle that you hear while it is heard?']},
@@ -545,8 +545,9 @@ FAMILIES: list[Family] = [
                      'Where is the vehicle making the sound at {t} s: left, centre, right, or off-screen?']},
         source_at_t_cands, source_at_t_negs),
     Family('cross_order', 2, 'order', None, ('llp', 'urbansas', 'unav100'), {
-        'default': ['Do you first hear {sound_x} before or after {seen_y} first appears on screen?',
-                    'Relative to when {seen_y} first appears on screen, is {sound_x} first heard before or after?']},
+        'default': ['Do you first hear {sound_x} before or after {seen_y} first [appears|appear:seen_y] on screen?',
+                    'Relative to when {seen_y} first [appears|appear:seen_y] on screen, [is|are:sound_x] {sound_x} first heard '
+                    'before or after?']},
         cross_order_cands, cross_order_negs),
     Family('next_source_pos', 3, 'position', None, ('ava', 'urbansas'), {
         'ava': ['After the person {p} first stops talking, which other person is the next to start talking: the '
@@ -569,18 +570,19 @@ FAMILIES: list[Family] = [
                 'Does the same person speak both first and last in this clip?']},
         same_source_cands, same_source_negs),
     Family('between_events', 3, 'class', 'V', ('llp', 'unav100'), {
-        'default': ['After {sound_x} stops and before {sound_y} starts, what is shown on screen?',
+        'default': ['After {sound_x} [stops|stop:sound_x] and before {sound_y} [starts|start:sound_y], what is shown on screen?',
                     'What can you see between the end of {sound_x} and the start of {sound_y}?'],
         'unav100': ['Between the end of {sound_x} and the start of {sound_y}, what other event can you see and hear?',
-                    'What happens on screen after {sound_x} stops and before {sound_y} begins?']},
+                    'What happens on screen after {sound_x} [stops|stop:sound_x] and before {sound_y} '
+                    '[begins|begin:sound_y]?']},
         between_cands, between_negs),
     Family('count_occurrences', 3, 'count', None, ('llp', 'unav100'), {
-        'default': ['How many separate times do you hear {sound} while its source is on screen?',
-                    'Count the times {sound} is both heard and seen in this clip.']},
+        'default': ['How many separate times do you hear {sound} while [its|their:sound] source is on screen?',
+                    'Count the times {sound} [is|are:sound] both heard and seen in this clip.']},
         count_occ_cands, count_occ_negs),
     Family('after_ends', 3, 'class', 'V', ('llp', 'unav100'), {
-        'default': ['When {sound} first stops, what do you see making the next sound?',
-                    'Right after {sound} first ends, what is the next thing you both hear and see?']},
+        'default': ['When {sound} first [stops|stop:sound], what do you see making the next sound?',
+                    'Right after {sound} first [ends|end:sound], what is the next thing you both hear and see?']},
         after_ends_cands, after_ends_negs),
 ]
 BY_NAME = {f.name: f for f in FAMILIES}

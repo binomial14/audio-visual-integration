@@ -1,5 +1,6 @@
 """CPU tests for src/avgen on hand-made event tables (no data, no model). Run: python -I tests/test_avgen.py"""
 import random
+import re
 import sys
 import unittest
 from collections import Counter
@@ -509,6 +510,47 @@ class TestTextOnly(unittest.TestCase):
         self.assertFalse(textonly.lenient(it_y, 'Yes or no, hard to say.'))
         maj, ch, ans = textonly.baselines(short)
         self.assertEqual((maj, ch, ans), (0.75, 0.5, 'yes'))
+
+
+class TestGrammar(unittest.TestCase):
+    PLURAL = ('people sneezing', 'children shouting, screaming')  # VGGSounder / UnAV labels with plural subjects
+    MASS = ('thunder', 'raining')
+    BAD = re.compile(r"\b(Is|is|Does|does) (people|children)\b|\b(people sneezing|children|people) (first )?"
+                     r"(appears|stops|ends|starts|begins|comes|is)\b|\b(Are|are|Do|do) (thunder|rain)\b|"
+                     r"(?<!does )(?<!Does )\b(thunder|rain) (first )?(appear|stop|end|start|begin|come|are)\b|"
+                     r"people sneezing.{0,40}\bits\b")
+
+    def slots(self, cls):
+        from avgen import vocab
+        return {'sound': vocab.heard(cls), 'seen': vocab.seen(cls), 'sound_x': vocab.heard(cls),
+                'sound_y': vocab.heard(cls), 'seen_y': vocab.seen(cls), 'ord': 'second', 't': '4', 'p': 'on the left'}
+
+    def test_every_template_agrees(self):
+        n = 0
+        for f in FAMILIES:
+            for src, ts in f.templates.items():
+                for t in ts:
+                    for cls in self.PLURAL + self.MASS:
+                        q = generate.fill(t, self.slots(cls))
+                        self.assertNotIn('[', q, (f.name, t))
+                        self.assertNotIn('{', q, (f.name, t))
+                        self.assertIsNone(self.BAD.search(q), (f.name, src, q))
+                        n += 1
+        self.assertGreater(n, 100)
+        q = generate.fill('[Is|Are:seen] {seen} ever shown on screen?', self.slots('children shouting, screaming'))
+        self.assertEqual(q, 'Are children ever shown on screen?')
+        q = generate.fill('[Is|Are:seen] {seen} ever shown on screen?', self.slots('thunder'))
+        self.assertEqual(q, 'Is thunder ever shown on screen?')
+
+    def test_chains_agree(self):
+        for cls in self.PLURAL + self.MASS:
+            tb = unav_toy()
+            tb.events = [Event('v0', 'V', cls, 1.0, 3.0), Event('a0', 'A', cls, 1.0, 3.0, src='v0'),
+                         Event('v1', 'V', cls, 6.0, 8.0), Event('a1', 'A', cls, 6.0, 8.0, src='v1')]
+            items, _ = generate.generate([tb], seed=0)
+            for it in items:
+                for text in [it['chain']] + [n['chain'] for n in it['negatives']]:
+                    self.assertIsNone(self.BAD.search(text), (cls, it['family'], text))
 
 
 class TestSplits(unittest.TestCase):

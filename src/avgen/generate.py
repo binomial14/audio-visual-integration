@@ -11,7 +11,7 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import replace
 
-from . import answers
+from . import answers, vocab
 from .families import FAMILIES, Family
 from .ops import Invalid, event_facts, execute, jsonable, min_gap, shifted
 from .schema import Event, Table
@@ -149,14 +149,24 @@ def generate(tables: list[Table], seed: int = 0, per_clip: int = 2, max_neg: int
                    'fails': {f'{s}|{f}|{c}': n for (s, f, c), n in fails.items()}}
 
 
+AGREE = re.compile(r'\[([^|\]]+)\|([^:\]]+):(\w+)\]')
+
+
+def fill(template: str, slots: dict) -> str:
+    """Fill a question template: '[singular|plural:slot]' takes the form that agrees with the slot's phrase
+    (vocab.plural), then '{slot}' is filled and the first letter capitalised."""
+    s = AGREE.sub(lambda m: m.group(2) if vocab.plural(str(slots[m.group(3)])) else m.group(1), template)
+    s = s.format(**slots)
+    return s[:1].upper() + s[1:]
+
+
 CUE_FAMILIES = ('seen_when_heard', 'heard_when_appears')  # the cue's class can itself be the answer
 
 
 def _item(tb, fam, cand, val, trace, outs, ans, chain, j, rng, max_neg, alt=None) -> dict:
     tmpl_list = fam.templates.get(tb.source, fam.templates.get('default'))
     ti = rng.randrange(len(tmpl_list))
-    q = tmpl_list[ti].format(**cand['slots'])
-    q = q[:1].upper() + q[1:]
+    q = fill(tmpl_list[ti], cand['slots'])
     negs, seen_chains = [], {chain}
     for ntype, ov in fam.negs(tb, cand, outs, rng):
         n = make_negative(tb, fam, cand['program'], val, ntype, ov)

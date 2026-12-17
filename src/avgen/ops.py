@@ -384,11 +384,12 @@ def render(op: str, args: dict, out: Any, tb: Table) -> str:
         return f'You hear {vocab.heard(args["cls"])} {n} time{"s" if n != 1 else ""}, starting at ' \
                f'{_list([fmt_t(e.start) for e in out])} s.'
     if op == 'visible_only':
+        its = 'their' if args['items'] and vocab.plural(vocab.heard(args['items'][0].cls)) else 'its'
         if len(out) == len(args['items']):
-            return 'Each time, its source is on screen.'
+            return f'Each time, {its} source is on screen.'
         if not out:
-            return 'Its source is never on screen while it is heard.'
-        return f'Its source is on screen only for the one{"s" if len(out) > 1 else ""} starting at ' \
+            return f'{_cap(its)} source is never on screen while {"they are" if its == "their" else "it is"} heard.'
+        return f'{_cap(its)} source is on screen only for the one{"s" if len(out) > 1 else ""} starting at ' \
                f'{_list([fmt_t(e.start) for e in out])} s.'
     if op == 'class_of':
         return f'So it is {vocab.seen(out)}.'
