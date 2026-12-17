@@ -501,6 +501,12 @@ class TestTextOnly(unittest.TestCase):
         self.assertTrue(textonly.correct(it_mc, 'B'))
         short = [{'family': 'visible_ever', 'answer_type': 'yesno', 'answer_value': v, 'accepted_answers': [v]}
                  for v in ['yes'] * 3 + ['no']]
+        it_c = {'mc': None, 'answer_type': 'class', 'answer_value': 'dog', 'accepted_answers': answers.accepted('class', 'dog', 'V')}
+        self.assertTrue(textonly.lenient(it_c, 'Well, probably a dog barking somewhere.'))
+        self.assertFalse(textonly.correct(it_c, 'Well, probably a dog barking somewhere.'))
+        it_y = {'mc': None, 'answer_type': 'yesno', 'answer_value': 'no', 'accepted_answers': ['no']}
+        self.assertTrue(textonly.lenient(it_y, 'I think no, it is not shown.'))
+        self.assertFalse(textonly.lenient(it_y, 'Yes or no, hard to say.'))
         maj, ch, ans = textonly.baselines(short)
         self.assertEqual((maj, ch, ans), (0.75, 0.5, 'yes'))
 

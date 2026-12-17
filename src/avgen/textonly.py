@@ -10,7 +10,10 @@ Baselines per (family, source), on the same sampled short-answer items, scored w
   majority = the best single constant answer (the most accurate of the cell's answer values);
   chance   = the mean accuracy of the cell's answer values (a uniform guess over them).
   MC: chance = mean 1 / number of options.
-A cell is flagged when short-answer accuracy > max(majority, chance) + 0.10.
+A cell is flagged when short-answer accuracy > max(majority, chance) + 0.10, using the higher of two scores:
+  strict  = avgen's scorer (normalised exact match; the base model often answers in a sentence, which fails it);
+  lenient = an accepted answer appears as whole words in the reply (yes/no, before/after, positions: exactly one of
+            the values appears; counts and times: the first number), so a rambling but correct reply counts.
 
 Usage (inside the four-ball container; see trials/avgen/textonly.sbatch):
   python3 -I src/avgen/textonly.py --items ITEMS --output_dir OUT --mp-src <cv_final>/src [--per-cell 500]
@@ -66,6 +69,21 @@ def correct(it: dict, gen: str) -> bool:
     return answers.score(gen, it['answer_type'], it['answer_value'], it['accepted_answers'])
 
 
+def lenient(it: dict, gen: str) -> bool:
+    if it.get('mc'):
+        return mc_letter(gen) == it['mc']['gold']
+    g = ' ' + answers.normalize(gen) + ' '
+    t = it['answer_type']
+    if t in ('time', 'count', 'position'):
+        return answers.score(gen, t, it['answer_value'], it['accepted_answers'])
+    if t in ('yesno', 'order'):
+        vals = ('yes', 'no') if t == 'yesno' else ('before', 'after')
+        hit = [v for v in vals if re.search(rf'\b{v}\b', g)]
+        return hit == [it['answer_value']]
+    return any(re.search(rf'\b{re.escape(answers.normalize(a))}\b', g) for a in it['accepted_answers']
+               if answers.normalize(a))
+
+
 def baselines(short: list[dict]) -> tuple[float, float, str]:
     """(majority, chance, majority answer) for short-answer items of one cell."""
     if not short:
@@ -91,9 +109,10 @@ def summarize(rows: list[dict], items: dict, out: Path) -> None:
         mc = [r for r in rs if r['mc']]
         maj, ch, maj_ans = baselines([items[r['id']] for r in short])
         acc = sum(r['correct'] for r in short) / len(short) if short else float('nan')
+        acc_l = sum(r['correct_lenient'] for r in short) / len(short) if short else float('nan')
         c = {'family': f, 'depth': BY_NAME[f].depth, 'source': s, 'n_short': len(short), 'acc_short': acc,
-             'majority': maj, 'majority_answer': maj_ans, 'chance': ch,
-             'margin': acc - max(maj, ch) if short else float('nan'),
+             'acc_lenient': acc_l, 'majority': maj, 'majority_answer': maj_ans, 'chance': ch,
+             'margin': max(acc, acc_l) - max(maj, ch) if short else float('nan'),
              'n_mc': len(mc), 'acc_mc': sum(r['correct'] for r in mc) / len(mc) if mc else float('nan'),
              'chance_mc': sum(1 / r['n_options'] for r in mc) / len(mc) if mc else float('nan')}
         c['flag'] = bool(short) and c['margin'] > 0.10
@@ -110,9 +129,9 @@ def summarize(rows: list[dict], items: dict, out: Path) -> None:
     for (t, s), rs in tmpl.items():
         if len(rs) < 20:
             continue
-        acc = sum(r['correct'] for r in rs) / len(rs)
+        acc = sum(max(r['correct'], r['correct_lenient']) for r in rs) / len(rs)
         b = base[(rs[0]['family'], s)]
-        ex = [r for r in rs if r['correct']][:3]
+        ex = [r for r in rs if r['correct'] or r['correct_lenient']][:3]
         trows.append({'template': t, 'source': s, 'n': len(rs), 'acc': acc, 'baseline': b, 'margin': acc - b,
                       'examples': [{'question': r['question'], 'gen': r['gen'], 'answer': r['answer']} for r in ex]})
     trows.sort(key=lambda x: -x['margin'])
@@ -124,13 +143,15 @@ def summarize(rows: list[dict], items: dict, out: Path) -> None:
           'Short-answer accuracy against the best constant answer (majority) and a uniform guess over the answer '
           'values (chance), both scored with the avgen scorer on the same items; flag = accuracy > max(majority, '
           'chance) + 0.10. MC-view items are reported separately (letter accuracy vs 1 / options).', '',
-          '| family | depth | source | n short | text-only acc | majority (answer) | chance | margin | flag | n MC | MC acc | MC chance |',
-          '|---|---|---|---|---|---|---|---|---|---|---|---|']
+          '| family | depth | source | n short | strict acc | lenient acc | majority (answer) | chance | margin | flag | n MC | MC acc | MC chance |',
+          '|---|---|---|---|---|---|---|---|---|---|---|---|---|']
     for c in cells:
         md.append(f"| {c['family']} | {c['depth']} | {c['source']} | {c['n_short']} | {p(c['acc_short'])} | "
+                  f"{p(c['acc_lenient'])} | "
                   f"{p(c['majority'])} ({c['majority_answer']}) | {p(c['chance'])} | {p(c['margin'])} | "
                   f"{'FLAG' if c['flag'] else ''} | {c['n_mc']} | {p(c['acc_mc'])} | {p(c['chance_mc'])} |")
-    md += ['', 'Flagged cells: ' + (', '.join(flagged) or 'none'), '', '## Most text-solvable templates (n >= 20)', '']
+    md += ['', 'Margin = max(strict, lenient) - max(majority, chance).',
+           '', 'Flagged cells: ' + (', '.join(flagged) or 'none'), '', '## Most text-solvable templates (n >= 20)', '']
     for t in trows[:10]:
         md.append(f"- `{t['template']}` on {t['source']}: acc {t['acc']:.2f} vs baseline {t['baseline']:.2f} "
                   f"(n {t['n']})")
@@ -183,7 +204,7 @@ def main() -> None:
                                     'template': it['template'], 'mc': bool(it.get('mc')),
                                     'n_options': k, 'question': it['question'], 'gen': gen,
                                     'answer': it['mc']['gold'] if it.get('mc') else it['answer'],
-                                    'correct': correct(it, gen)}) + '\n')
+                                    'correct': correct(it, gen), 'correct_lenient': lenient(it, gen)}) + '\n')
                 f.flush()
                 n += 1
                 if n % 200 == 0:
@@ -192,6 +213,8 @@ def main() -> None:
               flush=True)
     rows = [json.loads(line) for line in open(rows_path)]
     rows = [r for r in rows if r['id'] in by_id]
+    for r in rows:  # (re)score from the stored reply, so scoring changes need no new generation
+        r['correct'], r['correct_lenient'] = correct(by_id[r['id']], r['gen']), lenient(by_id[r['id']], r['gen'])
     summarize(rows, by_id, a.output_dir)
     print(f'summary over {len(rows)} rows -> {a.output_dir}/textonly.md', flush=True)
     print('TEXTONLY_DONE', flush=True)
