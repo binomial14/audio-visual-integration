@@ -46,6 +46,10 @@ class TestOrders(unittest.TestCase):
         self.assertEqual(r, orders.orders_for("random:6", 4, 0, random.Random(0)))
         self.assertEqual(len(orders.orders_for("random:99", 4, 0, random.Random(0))), 24)
 
+    def test_identity(self):
+        self.assertEqual(orders.orders_for("identity", 4, 0, random.Random(0)), [(0, 1, 2, 3)])
+        self.assertEqual(orders.orders_for("identity", 5, 1, random.Random(0)), [(0, 1, 2, 3, 4)])
+
     def test_bad(self):
         with self.assertRaises(ValueError):
             orders.orders_for("some", 4, 0, random.Random(0))

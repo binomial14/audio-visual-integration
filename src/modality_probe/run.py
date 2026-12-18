@@ -44,8 +44,8 @@ LETTERS = "ABCDEFGH"
 
 
 def load_items(bench: str, args) -> tuple[list[dict], list[dict]]:
-    if bench == "fourball":
-        allit = items_mod.fourball(Path(args.fourball_dir))
+    if bench in ("fourball", "fourball_w2"):
+        allit = items_mod.CONVERTERS[bench](Path(args.fourball_dir))
     else:
         allit = items_mod.CONVERTERS[bench](Path(args.data_root) / bench)
     ids = None

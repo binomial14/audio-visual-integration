@@ -1,8 +1,9 @@
 """Summarize the plain evaluation of base and fine-tuned models on the Unity sets (four-ball, animated binding set).
 
-Not the modality probe: every model is evaluated with its own training input only (one setting), and the only thing
-kept from the probe's runner (modality_probe/run.py, used with --settings <one> and --adapter) is the generation,
-parsing and the option-order averaging: each item is asked in all 24 option orders.
+Not the modality probe: every model is evaluated with its own training input only (one setting), with the probe's
+runner (modality_probe/run.py, --settings <one> --adapter) used for generation and parsing. Orders as run: all 24
+(v1), or the dataset's own order only (--orders identity, v2; then items solved = correct in that one order, and the
+family score uses single-order correctness).
 
 Per model and benchmark (rows from run.py output dirs, one per model):
   acc           share of (item, order) answers that pick the gold option (unparsed = wrong)
@@ -104,7 +105,7 @@ def main() -> None:
                      f"solved {c['item_solved']:.3f} item_mean {c['item_mean']:.3f} parse {c['parse_rate']:.3f}")
         sub = defaultdict(list)
         for i, g in its:
-            if b == "fourball" and i in slot:
+            if b in ("fourball", "fourball_w2") and i in slot:
                 sub[f"slot{slot[i]}"].append(g)
             sub[g[0]["task_type"]].append(g)
         for k, gs in sorted(sub.items()):

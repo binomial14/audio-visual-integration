@@ -7,6 +7,7 @@ Order sets (--orders):
   all       every permutation of the movable options (k! for k movable; 24 for 4)
   cyclic    the k cyclic shifts of the movable options (a Latin square: every option at every slot once)
   random:N  N distinct permutations drawn with a seeded RNG (all of them if N >= k!)
+  identity  the dataset's own order only (for evaluating models, not for probing)
 Yes / no items have answer-line forms instead (prompts.YN_FORMS; yn_orders).
 The cyclic shifts are a subset of `all`, so labels from the 4 cyclic orders can be computed from an `all` run
 (cyclic_indices)."""
@@ -43,7 +44,9 @@ def random_orders(n_options: int, n_fixed: int, n: int, rng: random.Random) -> l
 
 
 def orders_for(spec: str, n_options: int, n_fixed: int, rng: random.Random) -> list[tuple[int, ...]]:
-    """The order set named by spec ("all", "cyclic" or "random:N")."""
+    """The order set named by spec ("all", "cyclic", "random:N" or "identity")."""
+    if spec == "identity":  # the dataset's own option order only (model evaluation, not probing)
+        return [tuple(range(n_options))]
     if spec == "all":
         return all_orders(n_options, n_fixed)
     if spec == "cyclic":

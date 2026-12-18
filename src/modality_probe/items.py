@@ -39,6 +39,15 @@ def fourball(handoff_dataset: Path) -> list[dict]:
     return out
 
 
+FOURBALL_W2 = "Which ball lands at the same moment as the dog bark?"  # wording W2 (annot_reason/eval.py WORDINGS)
+
+
+def fourball_w2(handoff_dataset: Path) -> list[dict]:
+    """Four-ball with question wording W2 (the 2026-12-09 wording test, trials/annot_reason/eval.py --wording W2);
+    same clips, options (in the dataset's order) and gold as fourball."""
+    return [dict(it, bench="fourball_w2", question=FOURBALL_W2) for it in fourball(handoff_dataset)]
+
+
 DAVE_Q = "What is the person in the video doing when {sound} is heard?"  # dataset card template (DAVE stores none)
 
 
@@ -169,8 +178,8 @@ def avodyssey(root: Path) -> list[dict]:
     return out
 
 
-CONVERTERS = {"avodyssey": avodyssey, "fourball": fourball, "dave": dave, "dailyomni": dailyomni,
-              "worldsense": worldsense, "avhbench": avhbench, "avbind_diverse": avbind_diverse}
+CONVERTERS = {"avodyssey": avodyssey, "fourball": fourball, "fourball_w2": fourball_w2, "dave": dave,
+              "dailyomni": dailyomni, "worldsense": worldsense, "avhbench": avhbench, "avbind_diverse": avbind_diverse}
 
 
 def probe_item(it: dict) -> dict:
