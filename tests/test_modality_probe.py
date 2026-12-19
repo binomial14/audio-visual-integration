@@ -107,6 +107,14 @@ class TestParse(unittest.TestCase):
                         ("I think yes", "yes"), ("yes or no", None), ("maybe", None)]:
             self.assertEqual(parse.parse_yn(s), want, s)
 
+    def test_yn_chain(self):  # reasoning replies: the text after the last "Answer:" decides
+        for s, want in [("You first hear a dog, but no dog is visible. Answer: yes.", "yes"),
+                        ("Yes, there is a car, and the engine sound matches.\nAnswer: No", "no"),
+                        ("answer: maybe. Overall no sound of rain. Answer: **No**", "no"),
+                        ("No horn is heard, yes. Answer:", None), ("Answer: yes or no", None),
+                        ("Answer: unclear, but no.", "no")]:
+            self.assertEqual(parse.parse_yn(s), want, s)
+
 
 class TestPrompts(unittest.TestCase):
     item = {"question": "What color is the ball?", "options": OPTS, "fmt": "mc", "style": "default"}

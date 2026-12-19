@@ -14,7 +14,8 @@ Letters beyond the k shown options are rejected. Anything else (refusals such as
 unparsed, scored as wrong, and logged.
 
 Yes / no: exactly one of the two words appears in the reply, ignoring case, punctuation and markdown ("yes or no" is
-unparsed)."""
+unparsed). A reply containing "Answer:" is first parsed from the text after its last "Answer:" (reasoning replies:
+"<chain that may say no / yes> ... Answer: yes."), as for multiple choice."""
 from __future__ import annotations
 
 import re
@@ -74,5 +75,10 @@ def parse_mc(text: str, shown: list[str]) -> int | None:
 
 def parse_yn(text: str) -> str | None:
     """'yes', 'no' or None."""
+    tail = list(re.finditer(r"(?i)\banswer\s*:", text))
+    if tail and tail[-1].end() < len(text.rstrip()):
+        got = parse_yn(text[tail[-1].end():])
+        if got is not None:
+            return got
     found = {w for w in _norm(text).split() if w in ("yes", "no")}
     return found.pop() if len(found) == 1 else None
