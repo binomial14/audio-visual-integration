@@ -1,0 +1,435 @@
+% In the main preamble add \usepackage{longtable,array}
+% Immediately before the main document ends use \input{sections/appendix_team_prompt_log_formal}
+\clearpage
+\begingroup
+\small
+\section*{AI Assistant Work Logs}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\setlength{\tabcolsep}{2pt}
+\renewcommand{\arraystretch}{1.18}
+\sloppy
+
+\ifdefined\pdfbookmark \pdfbookmark[0]{Leo}{log0}\fi
+\section*{Agent Log for Leo (CSCI-GA 2271 final project)}
+\subsection*{Weekly log}
+Each week lists \textbf{Asked} (what I had the agent do), \textbf{Failed} (where it went wrong) and \textbf{Checked} (what I diagnosed or verified myself).\par
+\subsubsection*{Sep 28 – Oct 15: no agent use on the project}
+\textbullet\ First \texttt{cv\_final} commit (09-28) and the HML/CV proposal "Diagnosing and Fixing Modality Bias in Audio-Visual Video QA" (sent 10-05). Neither the Claude history on Torch nor the one on my laptop has any project prompts before 10-16. \textbf{[confirm: proposal written without AI]}\par
+\subsubsection*{Oct 16 – 20: data and first analysis (Claude Code on Torch)}
+\textbullet\ \textbf{Asked:}\par
+\hspace*{1.3em}\textbullet\ download AVQA, AVE and VGGSound to scratch\par
+\hspace*{1.3em}\textbullet\ initial data analysis framed by my question: what can models do, and fail to do, with audio and vision together?\par
+\hspace*{1.3em}\textbullet\ a project page to collect findings\par
+\textbullet\ \textbf{Failed:} nothing notable. The early analysis was descriptive: dataset statistics, and CLIP vs. CLAP top-1 on VGGSound.\par
+\textbullet\ \textbf{Checked:} storage quota before downloading VGGSound.\par
+\subsubsection*{Oct 21 – 27: building harder questions, then auditing benchmarks}
+\textbullet\ \textbf{Asked:}\par
+\hspace*{1.3em}\textbullet\ Analyse AVQA-Hard. I judged its filter wrong: it filters only once, by one model.\par
+\hspace*{1.3em}\textbullet\ Two approaches: (1) a better filter (an omni model describes each stream, an LLM checks the question); (2) label VGGSound clips with models and generate new questions for 6 skills (>100 per skill).\par
+\hspace*{1.3em}\textbullet\ Then audit AVHBench, Daily-Omni and WorldSense for single-modality shortcuts.\par
+\hspace*{1.3em}\textbullet\ Set up \texttt{cv\_final} (a \texttt{BENCHMARKS.md} comparison table, results to W\&B, code in git, paths local).\par
+\hspace*{1.3em}\textbullet\ A DPO-on-VGGSound trial.\par
+\hspace*{1.3em}\textbullet\ Two probe ideas of mine: whether the encoders ("eyes and ears") already lose information; why the model gets some items right and others wrong (attention / logit lens).\par
+\textbullet\ \textbf{Failed:}\par
+\hspace*{1.3em}\textbullet\ \textbf{Model-generated questions were mostly unusable.} I watched the examples. Questions repeated; most "which one" answers were wrong; source counting was unanswerable; "heard not seen" was dominated by people. Only 41 of 592 survived checking.\par
+\hspace*{1.3em}\textbullet\ \textbf{AVQA-Hard was worse than it looked:} an LLM validity judge marked 44\% of its validation set invalid, so "hard" mostly meant label errors.\par
+\hspace*{1.3em}\textbullet\ \textbf{Its jobs left GPUs idle}, triggering low-usage warnings and cancellations.\par
+\hspace*{1.3em}\textbullet\ It ran approach 1 when I thought approach 2 was running.\par
+\hspace*{1.3em}\textbullet\ It was unclear whether its \texttt{AGENTS.md} edits were on \texttt{main} or the branch, which caused confusion over pushing.\par
+\hspace*{1.3em}\textbullet\ It put sbatch and path details into the repo README until I moved them out.\par
+\hspace*{1.3em}\textbullet\ \textbf{It said SFT/DPO had been submitted, but it hadn't} (found 10-27: "I thought I already submitted").\par
+\hspace*{1.3em}\textbullet\ Its "sync-shift" design wasn't explained well enough for me to judge it.\par
+\textbullet\ \textbf{Checked:}\par
+\hspace*{1.3em}\textbullet\ Rejected splicing clips together as unnatural; asked for natural videos where the missing cue is obvious.\par
+\hspace*{1.3em}\textbullet\ Dropped the generated-question dataset after reviewing examples by hand ("the usefulness is not much").\par
+\hspace*{1.3em}\textbullet\ Pivoted to measuring how many benchmark questions need both streams (AVQA 4/16,799, AVHBench 31/3,426, Daily-Omni 49/1,197, WorldSense 45/1,995). That became the starting point of the final probe.\par
+\hspace*{1.3em}\textbullet\ Asked for citations for every benchmark row.\par
+\subsubsection*{Oct 28 – Nov 1: taking stock}
+\textbullet\ \textbf{Asked:} an overview of everything done so far; a 3-slide summary (benchmarks, analysis findings, training).\par
+\textbullet\ \textbf{Failed:} the summaries were vague on implementation; I asked for raw results and settings.\par
+\textbullet\ \textbf{Checked:}\par
+\hspace*{1.3em}\textbullet\ Asked how "needs both" is determined.\par
+\hspace*{1.3em}\textbullet\ Asked what the SFT and DPO targets actually are before presenting them.\par
+\subsubsection*{Nov 2 – 8: auditing benchmarks and the input layout}
+\textbullet\ \textbf{Asked:}\par
+\hspace*{1.3em}\textbullet\ set up Nezha\par
+\hspace*{1.3em}\textbullet\ audit OmniReasoningBench (40 samples). I suspected it wasn't really audio-visual; it turned out relevant but not on our problem.\par
+\hspace*{1.3em}\textbullet\ re-run every probe in the native interleaved layout ("all should be rerun")\par
+\hspace*{1.3em}\textbullet\ Torch: since the GPU-usage warnings were cutting jobs, request any available GPU instead of H100s\par
+\textbullet\ \textbf{Failed:}\par
+\hspace*{1.3em}\textbullet\ \textbf{An \texttt{ffmpeg} seek bug in the agent's code} (\texttt{-ss} before \texttt{-i}) mis-cut the audio in 99/900 clips of the shift set and 248/1000 of the splice set.\par
+\hspace*{1.3em}\textbullet\ \textbf{vLLM} made interleaved outputs depend on which items shared a batch, so the smoke-test numbers were invalid.\par
+\hspace*{1.3em}\textbullet\ \textbf{A position-id bug.}\par
+\hspace*{1.3em}\textbullet\ \textbf{A false assumption:} 2 s per temporal grid for Qwen3-Omni. The real value is 3.75–7 s.\par
+\hspace*{1.3em}\textbullet\ \textbf{Wasted GPU time:} many jobs died with low GPU use.\par
+\textbullet\ \textbf{Checked:}\par
+\hspace*{1.3em}\textbullet\ rebuilt the exact clip sets and re-ran them; no conclusion changed\par
+\hspace*{1.3em}\textbullet\ verified the layout directly: a 2 s shift moves the audio by exactly one chunk\par
+\hspace*{1.3em}\textbullet\ batch size 1; vLLM compared against HF\par
+\hspace*{1.3em}\textbullet\ confirmed the training and evaluation clips are disjoint\par
+\hspace*{1.3em}\textbullet\ I reviewed the code diff only after all bugs were fixed\par
+\hspace*{1.3em}\textbullet\ questioned the figures: why the per-layer plot had no line for video tokens (bug), and why the early/late audio plots overlapped\par
+\hspace*{1.3em}\textbullet\ asked how single-stream solving works, which led to the text/audio/video-only breakdown that became Table 1\par
+\subsubsection*{Nov 9 – 15}
+\textbullet\ \textbf{Asked:}\par
+\hspace*{1.3em}\textbullet\ add the latent-reasoning paper (OpenReview DUr48hxO2h) to the reading list\par
+\hspace*{1.3em}\textbullet\ "can we reason directly in latent space instead of describe-then-reason?" (literature check)\par
+\hspace*{1.3em}\textbullet\ draft the HML update; I outlined the content, then wrote and sent the email myself\par
+\textbullet\ \textbf{Failed:} nothing project-relevant logged (most agent time went to another paper's rebuttal).\par
+\textbullet\ \textbf{Checked:} \textbf{[confirm]}\par
+\subsubsection*{Nov 16 – 22: timing probes and the first Unity test}
+\textbullet\ \textbf{Asked:}\par
+\hspace*{1.3em}\textbullet\ plan with checkpoints: course, workshop, NeurIPS\par
+\hspace*{1.3em}\textbullet\ offset probe, transcript audit, Synchformer ceiling, timing SFT\par
+\hspace*{1.3em}\textbullet\ build my teammate's Unity generator on Torch\par
+\hspace*{1.3em}\textbullet\ four-ball test; layer-retention plots\par
+\textbullet\ \textbf{Failed:}\par
+\hspace*{1.3em}\textbullet\ \textbf{Said it would run experiments 1–2, but no jobs were running} when I checked.\par
+\hspace*{1.3em}\textbullet\ \textbf{Unity build:} the compiled player and container weren't in the repo. Five container builds failed (xattr, mounts, \texttt{BASH\_ENV}), and then it was blocked on a Unity licence. I parked Unity.\par
+\hspace*{1.3em}\textbullet\ \textbf{Whisper hallucinated on non-speech} ("Bye." \ensuremath{\times}61), so the transcript pipeline was rebuilt twice.\par
+\hspace*{1.3em}\textbullet\ \textbf{Duplicate run:} asked to "check the Unity animation with Qwen", it launched a new Qwen2.5 run. Both models had already been run, on 11-17 in a separate Claude session on Torch from my team's handoff bundle, and its ledger didn't show them. That Torch session also asked for 2 GPUs per Qwen job when 1 was enough, which lengthened queue waits.\par
+\hspace*{1.3em}\textbullet\ \textbf{Its fusion-head control failed} even on Synchformer's own features (0.36 vs. 0.64), so it was inconclusive.\par
+\hspace*{1.3em}\textbullet\ \textbf{Sat idle} after jobs finished ("still coding or what? why no job").\par
+\textbullet\ \textbf{Checked:}\par
+\hspace*{1.3em}\textbullet\ Asked why we need Qwen at all if Synchformer already does timing, so Synchformer became a positive control.\par
+\hspace*{1.3em}\textbullet\ Asked why single-modality inputs still showed the other modality's information in the retention plot (probe leakage).\par
+\hspace*{1.3em}\textbullet\ \textbf{My key diagnosis:} the model gets 0.84 / 0.85 on each cue alone yet 25\% on the joint question. If it combined the cues it should get at least P\_a\ensuremath{\cdot}P\_v. That gap became the describe-then-reason experiment (Section 4).\par
+\hspace*{1.3em}\textbullet\ Rule set: search Torch for existing results before submitting.\par
+\subsubsection*{Nov 23 – 29: reframing and formulation}
+\textbullet\ \textbf{Asked:}\par
+\hspace*{1.3em}\textbullet\ reproduce the AVLLM interpretability analysis on Qwen3-Omni\par
+\hspace*{1.3em}\textbullet\ survey test-time and post-training methods\par
+\hspace*{1.3em}\textbullet\ build the formulation with me\par
+\hspace*{1.3em}\textbullet\ four-ball decomposition; sound-box task; slides\par
+\textbullet\ \textbf{Failed:}\par
+\hspace*{1.3em}\textbullet\ Used 2 GPUs for the Qwen3 reproduction when 1 was enough.\par
+\hspace*{1.3em}\textbullet\ Proposed framings ("linkage, composition, alignment"; a Bayesian setup) without sources. I asked where each came from and sent it back to the literature.\par
+\hspace*{1.3em}\textbullet\ Slides came back off-target, and later "updated" slides weren't updated.\par
+\hspace*{1.3em}\textbullet\ Results were presented in a way I couldn't follow, so I asked for simple tables.\par
+\textbullet\ \textbf{Checked:}\par
+\hspace*{1.3em}\textbullet\ Redefined the problem myself: source-correct reasoning (2\ensuremath{\times}2 matrix). Found that existing work stays at perception while my interest is reasoning.\par
+\hspace*{1.3em}\textbullet\ Corrected the notation: the 2\ensuremath{\times}2 should be perception g vs. reasoning h, not s.\par
+\hspace*{1.3em}\textbullet\ Had it test my 2 s-chunk hypothesis.\par
+\hspace*{1.3em}\textbullet\ Before a trip (11-26): "submit, audit, fix, re-run, and report".\par
+\subsubsection*{Nov 30 – Dec 6}
+\textbullet\ \textbf{Asked:}\par
+\hspace*{1.3em}\textbullet\ AI-usage log draft (12-03)\par
+\hspace*{1.3em}\textbullet\ project review (12-06)\par
+\hspace*{1.3em}\textbullet\ 3-slide pitch\par
+\textbullet\ \textbf{Failed:} its example clip for the definition slide (who plays guitar) could be answered from vision alone.\par
+\textbullet\ \textbf{Checked:} set the split myself: post-train on real data only, and keep the Unity clips for testing so gains can't come from fitting animations.\par
+\subsubsection*{Dec 7 – 13: two fix directions}
+\textbullet\ \textbf{Asked:}\par
+\hspace*{1.3em}\textbullet\ (1) mask each medium and reason in text, with no training\par
+\hspace*{1.3em}\textbullet\ (2) LoRA-train the combining step on augmented real data\par
+\hspace*{1.3em}\textbullet\ an attention analysis\par
+\hspace*{1.3em}\textbullet\ slides for my advisor\par
+\textbullet\ \textbf{Failed:}\par
+\hspace*{1.3em}\textbullet\ \textbf{Held direction 2 back} until direction 1 finished, citing a shared ledger file. That isn't a real dependency.\par
+\hspace*{1.3em}\textbullet\ \textbf{Its masked variants (M3a/M3b) weren't what I described.} It also proposed a regulariser, which I rejected: the model should read the question first, pull facts from each stream, then solve.\par
+\hspace*{1.3em}\textbullet\ \textbf{An evaluation array failed entirely} (a data-path variable wasn't passed), and queued jobs held copies of the broken script.\par
+\hspace*{1.3em}\textbullet\ A job landed on 48 GB GPUs and was cancelled.\par
+\hspace*{1.3em}\textbullet\ It didn't answer my T1-vs-T2 question.\par
+\hspace*{1.3em}\textbullet\ It hadn't run the real-world evaluation I had asked for.\par
+\hspace*{1.3em}\textbullet\ The replacement pitch examples were a slideshow and a clip with a visual cue.\par
+\textbullet\ \textbf{Checked:}\par
+\hspace*{1.3em}\textbullet\ \textbf{Leakage suspicion:} T2 never saw a Unity clip, so why did four-ball jump? That led to the multiple-choice first-option bias, a switch to open-ended QA, and fixing the wording (W0–W2) per comparison.\par
+\hspace*{1.3em}\textbullet\ Concluded "this only shows that wording matters", and that T1$\rightarrow$T2 is small, so data matters more than the reasoning format.\par
+\hspace*{1.3em}\textbullet\ Separate ledgers for parallel agents; smoke tests on 4 clips before every array; re-running the old setting reproduced earlier rows exactly.\par
+\subsubsection*{Dec 14 – 20: full probe, training data, final runs, report}
+\textbullet\ \textbf{Asked:}\par
+\hspace*{1.3em}\textbullet\ survey AV datasets and benchmarks\par
+\hspace*{1.3em}\textbullet\ probe 5 benchmarks \ensuremath{\times} \{t, a, v, av\} \ensuremath{\times} all option orders\par
+\hspace*{1.3em}\textbullet\ generate the 22,694 training questions\par
+\hspace*{1.3em}\textbullet\ LoRA SFT plus baselines\par
+\hspace*{1.3em}\textbullet\ evaluation, then the report\par
+\textbullet\ \textbf{Failed:}\par
+\hspace*{1.3em}1. \textbf{Planning and setup:}\par
+\hspace*{3.25em}\textbullet\ Started clip-ID provenance matching and a GPU sweep before we understood the benchmarks. I stopped both and asked for task cards; for provenance, trust each paper's references.\par
+\hspace*{3.25em}\textbullet\ Mixed up "dataset" and "benchmark".\par
+\hspace*{3.25em}\textbullet\ Proposed first-token decoding, which I rejected: generate with a length limit, all 24 orders.\par
+\hspace*{3.25em}\textbullet\ Quietly relaxed a threshold to 60\%; I asked it to justify that.\par
+\hspace*{1.3em}2. \textbf{Codex takeover:}\par
+\hspace*{3.25em}\textbullet\ Burned context fast.\par
+\hspace*{3.25em}\textbullet\ Mixed up the probe (modalities for benchmarks) with the generator (templates from datasets); I separated them.\par
+\hspace*{3.25em}\textbullet\ An SSH drop left the job state unknown.\par
+\hspace*{3.25em}\textbullet\ An automated review blocked a push to the main branch.\par
+\hspace*{1.3em}3. \textbf{Measurement artefacts:}\par
+\hspace*{3.25em}\textbullet\ AVHBench looked 98.5\% text-solvable. That was one yes/no wording, not a finding.\par
+\hspace*{3.25em}\textbullet\ Its parser dropped hedged replies ("I'd go with B"). Re-parsing changed 7,772 answers.\par
+\hspace*{1.3em}4. \textbf{Cluster:} the home directory hit its file quota and commits failed.\par
+\hspace*{1.3em}5. \textbf{Protocol confusion:} it wanted to run the benchmark probe on the fine-tuned model. The probe is for baseline models only; the Unity clips evaluate the fine-tuned one.\par
+\hspace*{1.3em}6. \textbf{A comparison that depended on scoring:}\par
+\hspace*{3.25em}\textbullet\ Fine-tuned vs. base on four-ball was 66 vs. 45 / 160 with rotated option probabilities, but 48 vs. 50 with generated answers.\par
+\hspace*{3.25em}\textbullet\ The gain disappeared in a single-letter test.\par
+\hspace*{3.25em}\textbullet\ 21 of 26 extra correct answers came from the first landing.\par
+\hspace*{1.3em}7. \textbf{Writing:}\par
+\hspace*{3.25em}\textbullet\ Codex overwrote my introduction instead of discussing it. I had it restored.\par
+\hspace*{3.25em}\textbullet\ Later it cut sentences that carried my reasoning.\par
+\hspace*{3.25em}\textbullet\ Its first related-work section was weak.\par
+\textbullet\ \textbf{Checked:}\par
+\hspace*{1.3em}\textbullet\ Caught a leakage path: WorldSense samples MUSIC-AVQA, so MUSIC-AVQA and AVE were dropped from training.\par
+\hspace*{1.3em}\textbullet\ 20\% held-out split by video.\par
+\hspace*{1.3em}\textbullet\ Probe items unsolvable even with both streams are counted explicitly.\par
+\hspace*{1.3em}\textbullet\ Four yes/no wordings plus a log-odds bias correction.\par
+\hspace*{1.3em}\textbullet\ Text-only check of the training questions (flag anything >10 points above chance or majority).\par
+\hspace*{1.3em}\textbullet\ Deterministic generation with exact answer and trace replay.\par
+\hspace*{1.3em}\textbullet\ \textbf{Fair comparison:} the base models were scored on short answers, so I had the fine-tuned model given room to finish its reasoning (max 256 tokens), and compared models only within one protocol.\par
+\hspace*{1.3em}\textbullet\ On DAVE, text-only accuracy also rose after tuning (0.19 $\rightarrow$ 0.27), and the model never picks "none of the above". I report both next to the DAVE gain instead of claiming integration, and report DAVE only, as the most suitable benchmark.\par
+\hspace*{1.3em}\textbullet\ Asked how the citations were verified (no hallucinated references); each must resolve to a real paper in \texttt{refs.bib}.\par
+\subsection*{3. What I diagnosed or built by hand, and how I know the result holds}
+\textbf{Decisions that came from me reading outputs, not from the agent:}\par
+\textbullet\ the native-layout re-run\par
+\textbullet\ the P\_a\ensuremath{\cdot}P\_v argument behind describe-then-reason\par
+\textbullet\ the source-correct framing\par
+\textbullet\ the Unity test-only split\par
+\textbullet\ the MUSIC-AVQA/AVE leakage rule\par
+\textbullet\ rejecting shortcut examples\par
+\textbullet\ generation instead of first-token decoding\par
+\textbullet\ matched protocols and equal generation length\par
+\textbullet\ reporting the DAVE caveats\par
+\textbf{How results were verified:}\par
+\textbullet\ Every number in the report comes from a pulled result file tied to a job id in the ledger, not from an agent's summary. Agent reports were spot-checked against those files.\par
+\textbullet\ Every full run had a smoke test with a pass criterion first.\par
+\textbullet\ Bugs were fixed at the root and the affected results re-run (exact clips, parser re-parse).\par
+\textbullet\ Partial-input baselines (t, a, v), chance levels and positive controls (Synchformer) go with every main result.\par
+\textbf{Known limits:}\par
+\textbullet\ single seeds\par
+\textbullet\ vLLM/bf16 nondeterminism: Qwen3 flips about 1 in 64 answers between cached and uncached prompts\par
+\textbullet\ 4 cyclic orders agree with all 24 orders on only 77–90\% of labels\par
+\textbf{Lesson.} The agents rarely crashed. They failed silently, with plausible numbers: wrong audio cuts, batch-dependent outputs, a wording artefact, a strict parser, a gain that depended on scoring. Every one was caught by a control, a re-run, or me asking why a number didn't make sense, never by the agent noticing.\par
+\clearpage
+\ifdefined\pdfbookmark \pdfbookmark[0]{Shao-Fu Cheng}{log1}\fi
+\section*{Shao-Fu Cheng}
+% Original page 1
+\subsection*{AI Assistant Work Log}
+Audio-visual benchmark filtering (CSCI-GA 2271 final project)  |  Conversation of Nov 13 to Nov 28, 2026\par
+\subsection*{1. What this document is}
+This is a summary of one working conversation between Shao-Fu Cheng and Claude (an AI assistant made by Anthropic, used through the Claude app; model selected when this log was written: Claude Fable 5.2). It records what was asked, what the assistant produced, what was changed after review, and which decisions were made by the student and his team. The summary was written by the assistant at the student's request.\par
+The conversation was held in Traditional Chinese. Requests below are translated and condensed, not quoted word for word. Earlier sessions (dataset download, the first filtering pass, the related-work review) were separate conversations and are only mentioned where this one builds on them.\par
+\subsubsection*{How the work was divided}
+- Student: set the goals, made every design decision listed in Section 5, ran all code on the NYU HPC cluster, reviewed the outputs and questioned results that looked wrong.\par
+- Assistant: wrote and edited the Python scripts inside the project notebook, explained results, looked up model documentation, and built the results workbook. It had no access to the GPU cluster or the models: it tested code only with synthetic data and dry runs, and every real result came from the student's runs.\par
+\subsection*{2. Project context}
+The team is building a video question-answering test set in which a question can only be answered by both watching and listening. The approach is to filter two existing benchmarks, AV-SpeakerBench (3,212 questions) and WorldSense (3,172 questions), and remove every question that a model can answer from an incomplete input (a "shortcut"). DeafTest (400 two-option audio questions) is used as a hearing check for the models.\par
+Shortcut rule used throughout: the options are shuffled and the question is asked up to three times; a question is a shortcut only if the model is correct three times in a row. The random-guess (iid) baseline for this rule is (1/4)3 = 1.56\% for a four-option question and (1/3)3 = 3.70\% for a three-option question.\par
+\subsection*{3. State of the work at the end of this conversation}
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{\dimexpr 0.1875\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.22222\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.36111\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.22917\linewidth-2\tabcolsep\relax}}\hline
+\textbf{Stage} & \textbf{Model} & \textbf{Input given to the model} & \textbf{Status}\\ \hline
+\endhead
+Vision + text & Qwen3-VL-8B-Instruct & Question text only; one silent frame at 5 positions; 16 or 32 silent frames & Run on all 6,384 questions\\ \hline
+Audio + text & Qwen2.5-Omni-7B & Audio track + question text, no picture; and the same prompt without audio as a control & Run on the questions left after the vision + text stage\\ \hline
+Audio + text (reference only) & Audio Flamingo Next (nvidia /audio-flamingo-next-hf) & Audio track + question text & Run earlier; kept in the workbook for comparison, not used for filtering\\ \hline
+Hearing check (DeafTest) & Qwen2.5-Omni-7B; Audio Flamingo Next & Text only, and text + audio & Done for both; Qwen3-VL (text only) not run yet\\ \hline
+Evaluation on kept questions & Qwen2.5-Omni-7B & - & Not run yet\\ \hline
+\end{longtable}}
+% Original page 2
+\subsubsection*{Filtering result (from the student's run on Nov 24, 2026)}
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{\dimexpr 0.5\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.17361\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.17361\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.15278\linewidth-2\tabcolsep\relax}}\hline
+\textbf{} & \textbf{AV-Speaker\allowbreak{}Bench} & \textbf{WorldSense} & \textbf{Total}\\ \hline
+\endhead
+Original questions & 3,212 & 3,172 & 6,384\\ \hline
+Removed by vision + text (text only, any single frame, or 32 frames) & 1,919 & 1,640 & 3,559\\ \hline
+Left, sent to the audio + text probe & 1,293 & 1,532 & 2,825\\ \hline
+Removed by audio + text (Qwen2.5-Omni) & 210 & 289 & 499\\ \hline
+Kept & 1,083 & 1,243 & 2,326\\ \hline
+\end{longtable}}
+\subsubsection*{Audio + text shortcut rates on the questions left after the vision + text stage}
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{\dimexpr 0.5\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.25\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.25\linewidth-2\tabcolsep\relax}}\hline
+\textbf{Condition} & \textbf{AV-SpeakerBench} & \textbf{WorldSense}\\ \hline
+\endhead
+Qwen2.5-Omni, audio + text & 16.2\% (210 of 1,293) & 18.9\% (289 of 1,532)\\ \hline
+Qwen2.5-Omni, same prompt without audio (control) & 6.0\% & 5.4\%\\ \hline
+Audio Flamingo Next, audio + text (reference) & 10.2\% (132 of 1,293) & 15.2\% (232 of 1,531)\\ \hline
+Random guess (iid) & 1.56\% & 1.66\%\\ \hline
+\end{longtable}}
+Known limitation recorded in the results: Qwen2.5-Omni accepts at most 300 seconds of audio, so for 186 WorldSense questions it heard only the first 300 seconds of the clip.\par
+\subsection*{4. Session log}
+Each row is one exchange or a group of closely related exchanges. "Outcome" records what happened after the student reviewed or ran the result.\par
+\subsubsection*{Nov 13, 2026}
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{\dimexpr 0.29861\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.41667\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.28472\linewidth-2\tabcolsep\relax}}\hline
+\textbf{Student's request (translated)} & \textbf{What the assistant did} & \textbf{Outcome}\\ \hline
+\endhead
+Resume the earlier discussion about the audio and visual data. & Summarised the state from earlier sessions: three probes, the models chosen, what had been run and what was still open. & Student confirmed and stated the current problem.\\ \hline
+Feeding the model audio + text does not run. Later: the notebook seems to contain a workaround; what is it? I want to know why it fails. & Read the uploaded notebook and explained the workaround already in it (a worker process that restarts after a GPU fault, and a retry with 0.5 s of silence appended). Read the processor source code, formed a hypothesis, and wrote a diagnostic script that runs the failing clip in three versions with CUDA\_LAUNCH\_BLOCKING. & Student ran it. Cause found: a clip of 960,006 samples (60 s plus 6 samples) produces a third 30-second window with one valid frame and zero audio tokens, which triggers an index-out-of-bounds error in the model code of transformers 5.22.2. It is a library bug, not a data or script error.\\ \hline
+Not many clips fail, so just filter the failing ones out. Edit my code, keep all existing notebook outputs, tell me which cells to run, make Run All skip anything whose result files are already complete, and delete unused code. & Edited the notebook: each script got a --check mode that inspects result files without loading a model, the job launcher skips complete work, package installs became conditional, the padding code and temporary cells were removed, and clips with a too-short last window are excluded. Tested the whole flow with synthetic data and dry runs. & Student ran it. Skipping worked. One error appeared (see Section 6, item 1).\\ \hline
+\end{longtable}}
+% Original page 3
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{\dimexpr 0.29861\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.41667\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.28472\linewidth-2\tabcolsep\relax}}\hline
+\textbf{Student's request (translated)} & \textbf{What the assistant did} & \textbf{Outcome}\\ \hline
+\endhead
+Check my run and add the results to the results workbook. & Checked the outputs for consistency and added the single-frame and audio results to the Excel workbook, with the random-guess baselines stated. & Kept at this point: 1,161 + 1,300 = 2,461 questions (Audio Flamingo as the audio model).\\ \hline
+Does "audio-only" include text? Is "text-only" the video description? & Explained the exact input of each probe: every probe gets the question and options; "audio-only" means no picture; "text-only" is the question and options with no caption or description. & Clarification only.\\ \hline
+\end{longtable}}
+\subsubsection*{Nov 23, 2026}
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{\dimexpr 0.29861\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.41667\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.28472\linewidth-2\tabcolsep\relax}}\hline
+\textbf{Student's request (translated)} & \textbf{What the assistant did} & \textbf{Outcome}\\ \hline
+\endhead
+Why are some questions flagged with 16 frames but not with 32, when 32 frames contain the 16? & Explained three causes: the model is not monotonic in its input, the three-in-a-row rule is sensitive for borderline questions, and some flags are chance (about 1.56\% per condition). & Clarification only.\\ \hline
+The "audio vs 32 frames" overlap table shows almost no overlap and I cannot tell what the experiment did. Why are the audio counts so small, and why are there more audio results than questions sent? & Acknowledged that the table was misleading: audio had been run only on questions not flagged by the other probes, so the low overlap and its p-value were artifacts of that design. Explained the smaller denominators and that the extra results were answers left over from an earlier, larger list. & Student asked for the numbers to be made consistent and downloaded the per-question files from the cluster.\\ \hline
+Fix it so everything is consistent; here are the per-question files. & Recomputed every table from the per-question files and confirmed the kept counts. Changed the statistics scripts so audio is treated as a second stage with one population, every question gets a keep decision, and the per-category table covers all questions. Rebuilt the workbook and removed the misleading table. Found that 103 audio answers had been obtained with 0.5 s of appended silence under the old rule. & Student asked for those 103 to be re-run on the original clips.\\ \hline
+Clean up the notebook so I can run it; do not re-run what is already fine. & Made the scripts ignore the padded answers so only those questions are asked again, and moved the cell that writes all scripts to the start of the notebook. & Student ran it: 103 questions re-run, no GPU faults, one question changed (kept: 1,161 + 1,299 = 2,460).\\ \hline
+\end{longtable}}
+\subsubsection*{Nov 24, 2026}
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{\dimexpr 0.29861\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.41667\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.28472\linewidth-2\tabcolsep\relax}}\hline
+\textbf{Student's request (translated)} & \textbf{What the assistant did} & \textbf{Outcome}\\ \hline
+\endhead
+Why did we choose Audio Flamingo? Its DeafTest accuracy is the same with and without audio. Is the pipeline wrong? Are you sure? & Recalled the reasons from the earlier session (audio and text input only, long audio supported, runs with the installed library, different from the evaluation model). Said it was not sure the pipeline was right, named one specific risk in the DeafTest prompt, and gave a check. & Student stated that the summary looked wrong to him and set a four-part structure (Section 5).\\ \hline
+Look up how Audio Flamingo is meant to be used and how audio and text should be given. Test on a small sample first; only run all data once it is confirmed correct. & Read the model card and library documentation. Formed the hypothesis that the answer was being read incorrectly. Could not run the model itself, so wrote a pilot script: 120 questions, two prompt formats, two ways of reading the answer, and three inputs (real audio, no audio, audio of another question). & Student ran it. The pipeline was correct and the hypothesis was wrong (Section 6, item 4). Accuracy was about 33-35\% with the real audio against 27-28\% without, with 60 questions per dataset, so the difference could not be separated from chance. Student observed that this matched the DeafTest finding.\\ \hline
+\end{longtable}}
+% Original page 4
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{\dimexpr 0.29861\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.41667\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.28472\linewidth-2\tabcolsep\relax}}\hline
+\textbf{Student's request (translated)} & \textbf{What the assistant did} & \textbf{Outcome}\\ \hline
+\endhead
+Reorganise the workbook into the four parts. What is "first-round accuracy"? A chart would be clearer than these tables. & Rebuilt the workbook with four sheets and added charts (share of questions correct in round 1 and in all three rounds, with random-guess lines). Explained that the per-round middle value was not available from the printed outputs. & Accepted.\\ \hline
+How many output modes does Audio Flamingo have? We may try the reasoning version. & Described the three released checkpoints and wrote a pilot script for the reasoning checkpoint, with a note on its much higher run time. & Not pursued: the team dropped Audio Flamingo the same evening.\\ \hline
+We discussed it: Audio Flamingo performs too poorly. Use Qwen2.5-Omni for audio + text instead. Edit the notebook directly. & Pointed out two consequences before editing: the filter and the planned evaluation would use the same model, and Qwen2.5-Omni accepts only 300 s of audio. Rewrote the audio wrapper for Qwen2.5-Omni following the call sequence already working in the DeafTest script, added a no-audio control run, recorded how many seconds of each clip the model heard, and removed the Audio Flamingo-specific code. & Student ran the 20-question pilot and the full run: no errors, 0 GPU faults, results as in Section 3.\\ \hline
+Show the results in the four parts with the final count. How large is the kept set? I want to review the questions and videos by hand on my own computer. & Updated the workbook. Gave a cell to measure the size, then added an export step that writes a question list (CSV) and packs the kept videos without re-encoding. Reduced the archive size to 900 MB after the student reported a 1 GB download limit, and fixed a notebook error caused by a missing import. & Sizes reported by the student: AV-SpeakerBench 853 clips, WorldSense 985 videos (10.80 GB), DeafTest 0.05 GB.\\ \hline
+Add Audio Flamingo back into the workbook, but it must not affect the audio filter. & Added the Audio Flamingo results as a labelled reference next to Qwen2.5-Omni (tables, chart bars, DeafTest). The filtering flow still uses Qwen2.5-Omni only. & Kept count unchanged at 2,326.\\ \hline
+\end{longtable}}
+\subsubsection*{Nov 28, 2026}
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{\dimexpr 0.29861\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.41667\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.28472\linewidth-2\tabcolsep\relax}}\hline
+\textbf{Student's request (translated)} & \textbf{What the assistant did} & \textbf{Outcome}\\ \hline
+\endhead
+Write an English summary of our conversation and work as a PDF for the class requirement. & This document. & -\\ \hline
+\end{longtable}}
+\subsection*{5. Decisions made by the student and his team}
+These choices shaped the pipeline. The assistant implemented them; where it had recommended something different, that is noted.\par
+- Clips that crash the audio model are removed from the data set instead of being repaired. (The assistant had proposed trimming or padding the clip.)\par
+- Run All in the notebook must never repeat finished work, and unused code is to be deleted.\par
+- The pipeline and the results workbook are organised in four parts: audio + text, vision + text, DeafTest, and evaluation of Qwen2.5-Omni on the kept questions.\par
+- A model's use on our data must be confirmed on a small sample before the full data set is run.\par
+- Audio Flamingo is dropped as the audio filter because of its weak results, and Qwen2.5-Omni is used instead (team decision, Nov 24).\par
+- Audio Flamingo's results stay in the workbook as a reference that does not affect filtering.\par
+- The kept questions and videos are exported for manual review by the team.\par
+% Original page 5
+- Results files contain test results and the random-guess baseline only, without the assistant's interpretation.\par
+\subsection*{6. Assistant errors and how they were corrected}
+Listed so that the reliability of the assistant's contribution can be judged.\par
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{\dimexpr 0.03472\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.40972\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.20139\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.35417\linewidth-2\tabcolsep\relax}}\hline
+\textbf{\#} & \textbf{What went wrong} & \textbf{How it was found} & \textbf{Correction}\\ \hline
+\endhead
+1 & After the first notebook edit the assistant said Run All would work; the statistics step failed with an ImportError because one script on disk was updated later in the notebook than the step that used it. & Student's run. & The final statistics step had run correctly, so results were unaffected. The cell that writes all scripts was later moved to the start of the notebook.\\ \hline
+2 & The assistant added an "audio vs 32 frames" overlap table with a p-value to the workbook, although audio had been run only on questions not flagged by the frame probes. & Student questioned why the overlap was near zero. & Explained as a design artifact and removed from the workbook and from the script.\\ \hline
+3 & Audio statistics included answers for a few questions outside the current list, so counts (1,301 and 1,536) did not match the questions sent (1,293 and 1,532). & Student noticed the mismatch. & Statistics restricted to one population; all tables recomputed from the per-question files.\\ \hline
+4 & From the documentation, the assistant suspected that Audio Flamingo's answers were being read incorrectly and that a prompt text had been damaged. & The pilot the student ran. & Both suspicions were wrong: the stored answers were reproduced 120 of 120 times and the prompt text was intact. The actual gap was the missing no-audio control.\\ \hline
+5 & An old rule had appended 0.5 s of silence to 103 clips, a far wider set than the clips that actually needed it. & Assistant, while recomputing from the per-question files. & Disclosed; those answers were discarded and the questions re-run on the original clips.\\ \hline
+6 & The assistant delivered several scripts tested only on synthetic data. & Stated by the assistant each time. & Every such script was run by the student on the cluster before its results were used.\\ \hline
+\end{longtable}}
+\subsection*{7. Files produced in this conversation}
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{\dimexpr 0.34722\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.65278\linewidth-2\tabcolsep\relax}}\hline
+\textbf{File} & \textbf{Content}\\ \hline
+\endhead
+2.Dataset\_\allowbreak{}testing\_\allowbreak{}and\_\allowbreak{}filtering.ipynb & Project notebook, edited several times. Scripts inside it that the assistant wrote or changed: probe.py, probe\_\allowbreak{}audio.py, audio\_\allowbreak{}lm.py, extract\_\allowbreak{}frames.py, extract\_\allowbreak{}single.py, extract\_\allowbreak{}audio.py, analyze.py, breakdown.py, deaftest.py, build\_\allowbreak{}items.py, export\_\allowbreak{}kept.py, and the notebook's job helpers.\\ \hline
+filter\_results\_summary.xlsx & Results workbook: four sheets with tables and charts; random-guess baselines stated on every sheet.\\ \hline
+3.AF\_pilot.ipynb (af\_pilot.py, af\_think\_pilot.py) & Small-sample checks for Audio Flamingo. The first pilot was run; whether the reasoning-checkpoint pilot was run is not recorded in this conversation.\\ \hline
+Diagnostic script for the GPU fault & One-off script that located the library bug; later deleted from the notebook.\\ \hline
+\end{longtable}}
+\subsection*{8. How results were checked}
+- All model results come from runs the student executed on the NYU HPC cluster; the assistant read the notebook outputs and uploaded result files.\par
+- The assistant recomputed the tables independently from the per-question result files (Nov 23) and checked that category totals, overlap totals and kept counts agree.\par
+% Original page 6
+- Workbook numbers are read by script from the notebook outputs or the per-question files, and derived values are Excel formulas.\par
+- Code paths that the assistant could not run with a real model were first run by the student on 20 or 120 questions before the full run.\par
+\subsection*{9. Open items}
+- The audio filter and the planned evaluation use the same model (Qwen2.5-Omni). The assistant raised this twice; how to handle it has not been decided in this conversation.\par
+- Qwen3-VL has not been run on DeafTest (text only is the only possible condition, because it has no audio input).\par
+- Evaluation of Qwen2.5-Omni on the 2,326 kept questions has not been run.\par
+- The overlap between the questions flagged by Qwen2.5-Omni and by Audio Flamingo has not been computed.\par
+- The export step was written and tested on synthetic data; this conversation does not record its output on the real videos.\par
+- The audio + text probe was run only on questions left after the vision + text stage, not on all 6,384 questions.\par
+\clearpage
+\ifdefined\pdfbookmark \pdfbookmark[0]{Jerry Lu}{log2}\fi
+\section*{Jerry Lu}
+% Original page 1
+\subsection*{AI ASSISTANT WORK LOG Testing audiovisual binding}
+CV Final project discussions / October 18 to December 1, 2026\par
+Research question. Can an audiovisual language model combine what it hears with what it sees when either stream alone leaves the answer ambiguous?\par
+The student set the research goals, selected scenarios, and refined the evaluation questions. The assistant reviewed prior work, helped formulate controls, and built the pilot datasets and evaluation code.\par
+\subsubsection*{OCTOBER 18–19 What would count as using both modalities?}
+The AVQA review raised a shortcut problem. A published audit found that its model could answer about 76\% of evaluated AVQA items from a single silent frame. MUSIC-AVQA offered more targeted questions about when and where instruments sound. The discussion considered text-only, audio-only, silent-video, and single-frame controls.\par
+The student questioned whether hiding a sound source would turn source identification into an audio-only task. That sharpened the design criterion: each stream should supply a distinct fact the answer needs. For audio swaps or timing edits, the proposed protocol paired the edited clip with its original and checked the answer again after the edit.\par
+\subsubsection*{OCTOBER 22–NOVEMBER 5 A generator with observable ground truth}
+The student proposed describing objects, actions, and relationships in JSON and starting with five-second room scenes containing a person, a dog, and a ball. A small Unity pilot established that scenes could be generated from a specification. Recording realized events and checking what the camera actually showed made it possible to align sound and derive answers from the rendered scene.\par
+\subsubsection*{NOVEMBER 9–10 The four-ball timing pilot}
+Four colored balls land in sequence. A bark marks one landing and beeps mark the others. The question asks which color lands when the bark is heard. Audio picks the time and vision supplies the color.\par
+\subsubsection*{WHY CROSS THE STREAMS?}
+Within each world, four video variants and four soundtracks produce 16 combinations. Each exact audio stream and each exact video stream appears with all four correct colors. That gives a 25\% four-choice baseline for either stream alone under uniform sampling. Across 10 worlds, all 160 ball clips passed local generation checks.\par
+Project threads   “Explain the AVQA research paper” \ensuremath{\cdot} “Assess synthetic video data pipeline”\par
+Sources   AVQA \ensuremath{\cdot} MUSIC-AVQA \ensuremath{\cdot} Single-frame audit \ensuremath{\cdot} Four-ball dataset validation\par
+% Original page 2
+\subsection*{AI ASSISTANT WORK LOG From timing to association}
+November 16–24, 2026\par
+\subsubsection*{NOVEMBER 16–17 Scoring the ball pilot}
+The student requested three responses per item and raw answer logs. Free-text scoring was updated to accept a clearly named color. The Qwen2.5-Omni-7B handoff then restricted output to one of four letters, with 480 responses planned. The record contains no completed accuracy result.\par
+\subsubsection*{NOVEMBER 18–19 A correspondence shown earlier in the clip}
+AV-Odyssey already tests joint audiovisual understanding. This project focused on crossed scene families and arbitrary associations. The student selected a task where four colored boxes open in sequence with a bark, beep, chime, or knock. After concealment, one sound repeats and the model must name the matching color.\par
+All 160 five-second clips passed local checks for synchronization, concealment, labels, and answer balance. The query repeats the exact demonstration waveform. Generalization to a new recording remains open.\par
+\subsubsection*{NOVEMBER 23–24 Separating perception from binding}
+The student asked for answerable single-modality questions. Repeating each question with both streams tests how the additional stream affects component performance.\par
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{\dimexpr 0.2126\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.3937\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.3937\linewidth-2\tabcolsep\relax}}\hline
+\textbf{Question} & \textbf{Evidence needed} & \textbf{Comparison}\\ \hline
+\endhead
+Audio component & Which demonstration sound repeats at the end? & Audio alone vs. full clip, with the same question and options\\ \hline
+Visual component & What color is the box that opens at a specified demonstration? & Silent video vs. full clip, with the same question and options\\ \hline
+Binding & Which color box matches the final sound? & Full clip and matched variants that change the correct answer\\ \hline
+\end{longtable}}
+The proposed analysis checks binding when the component answers are correct and counts a matched pair only when both answers are correct. Separate prompts leave open what the model retained during binding. The clips share 10 worlds, so the analysis groups related clips by world.\par
+Project threads   “Assess synthetic video data pipeline” \ensuremath{\cdot} “Trace Qwen Omni modality paths”\par
+Sources   AV-Odyssey Bench \ensuremath{\cdot} Sound–box dataset validation \ensuremath{\cdot} Qwen ball-pilot evaluation protocols\par
+% Original page 3
+\subsection*{AI ASSISTANT WORK LOG Looking inside Qwen Omni}
+November 19 to December 1, 2026\par
+\subsubsection*{NOVEMBER 19–23 What attention can tell us}
+The Qwen2.5-Omni and Qwen3-Omni discussions traced the modality encoders into the shared Thinker decoder. The DeepStack discussion noted that Qwen3-Omni adds visual-encoder features to early Thinker layers, motivating a test of how attention is distributed across modalities.\par
+Figure 4 of Do Audio-Visual Large Language Models Really See and Hear? supplied a template for layer-wise attention to audio, vision, and question tokens. The student asked whether this required a classifier. Attention plots can track direct allocation without training one. Total attention and attention per token address different questions when stream lengths differ. Hidden-state probes address recoverability, while interventions test the influence of particular paths on answers.\par
+\subsubsection*{NOVEMBER 24–30 From layer plots to pathway tests}
+The student requested the mathematical plan before implementation. Inspired by From Senses to Decisions, the plan measures attention and activation outliers and blocks selected routes over layer windows to see how correct-answer probability changes. This tests whether audio or visual evidence reaches the answer directly or through question tokens. A large late visual attention spike can reflect an attention sink, so its effect on answers needs a separate check.\par
+\subsubsection*{NOVEMBER 30–DECEMBER 1 Testing audio guidance at inference time}
+The student proposed using earlier audio attention to guide later layers. The assistant implemented a PAI-style audio attention boost and an optional prior that reweights audio positions using early-layer attention. Both run at inference time. The proposed comparison uses held-out scene families to test whether binding improves and whether visual component performance is preserved.\par
+\subsubsection*{STATUS AS OF DECEMBER 1}
+Verified locally   Both synthetic pilots, 160 clips each. Prepared   The ball-pilot evaluator and the sound–box experiment with 1,160 planned component and binding cases. Open   Human listening review, completed pretrained-model measurements, and evidence that audio guidance improves binding.\par
+Project threads   “Trace Qwen Omni modality paths” \ensuremath{\cdot} “Explain the implementation mechanism” \ensuremath{\cdot} “Analyze Figure 4”\par
+Sources   Figure 4 and attention analysis \ensuremath{\cdot} From Senses to Decisions \ensuremath{\cdot} Qwen attention-flow experiment README\par
+\clearpage
+\ifdefined\pdfbookmark \pdfbookmark[0]{Jason Chen}{log3}\fi
+\section*{AI Assistant Work Log | Jason Chen}
+CSCI-GA 2271 \ensuremath{\cdot} Computer Vision \ensuremath{\cdot} Final project \ensuremath{\cdot} December 2026\par
+Assistant used: ChatGPT (OpenAI)\par
+I conducted supplementary evaluations on NYU HPC. My responsibilities for the report included the section “What Do Audio-Visual Benchmarks Measure?”, the conclusion, and the compilation of the team’s AI work logs.\par
+\textbf{Documentation note.} I used ChatGPT to prepare this log from our conversations and my terminal output. Sections 1–4 present English paraphrases of selected requests originally made in Chinese. Section 5 lists proposed prompts for future drafting.\par
+\subsection*{1. Experiment scheduling and recovery on NYU HPC}
+\textbf{Research requests}\par
+\textbullet\ What is the purpose of the EPIC-KITCHENS evaluation running on the second GPU, and how does it relate to the benchmark runs on the first GPU?\par
+\textbullet\ How can I automate the evaluation sequence so that each experiment starts as soon as the preceding run finishes within the same Slurm allocation?\par
+\textbullet\ Which log entries would confirm that the pipeline has advanced to the next evaluation automatically?\par
+\textbf{AI assistance.} ChatGPT helped prepare shell and Python scripts to queue evaluation modes within a session, skip completed task IDs, lock result files, and monitor logs. I ran the commands and provided the resulting process lists, error messages, and progress counts.\par
+\textbf{Troubleshooting and verification.} The DeepSeek environment rejected the CUDA allocator option used for Qwen. I disabled it for DeepSeek, restarted the pipeline, and checked that the model produced predictions. When long WorldSense inputs exhausted GPU memory, I ran a blockwise audio attention implementation and its numerical comparison before retrying missing tasks. I checked completion against task IDs because old error logs still contained earlier failures.\par
+\subsection*{2. Visual shortcut screening on EPIC-KITCHENS}
+\textbf{Research request}  \par
+\textbullet\ How do the EPIC-KITCHENS removal rates differ for actions that occur before, during, and after a sound? What do these differences suggest about the visual cues available to the model?\par
+\textbf{AI assistance.} ChatGPT helped summarize the silent-video screening results by the timing of each action relative to a sound. Qwen3-VL-4B-Instruct saw three option orders per question. We flagged questions answered correctly in all three orders.\par
+\textbf{Verification.} I ran checks on 2,628 distinct trials for 876 questions. The retained and removed sets were disjoint and covered all original IDs. The filter removed 102/292 during-sound questions, 28/292 before-sound questions and 43/292 after-sound questions. The remaining 703 questions passed this particular screen. Other shortcuts could still exist.\par
+\subsection*{3. Prediction validation and scoring analysis}
+\textbf{Research requests}\par
+\textbullet\ Could you review the exported benchmark results for completeness and consistency before I share them with the team?\par
+\textbullet\ What accounts for Qwen’s zero accuracy on both T3A and T3B? How do the predicted segment orders compare with the reference permutations?\par
+\textbf{AI assistance.} ChatGPT helped distinguish missing predictions, unparsed responses, and incorrect answers. It also assisted with the result summaries and packaging.\par
+\textbf{Verification.} I ran four configurations per task: Qwen2.5-Omni-3B with audio, video or both, and DeepSeek-VL2-Tiny with video. The AV-SpeakerBench and WorldSense runs produced 7,200 records combined. For EPIC-KITCHENS I checked all 9,208 records against the task list. Each configuration covered 2,302 distinct task IDs. The screening trials are separate.\par
+\textbf{Scoring analysis.} The Qwen matching outputs repeated [1, 2, 3, 4] across all 1,896 responses. That order never matched the reference, so exact permutation accuracy was zero. On EPIC true/false, 789 Qwen audio-only answers contained additional text. Accepting a leading answer changes accuracy from 9.82\% to 50.05\%. This is a scoring sensitivity check on the same predictions. I keep the strict score and flag its limitation.\par
+\subsection*{4. Reporting and team documentation}
+\textbf{Research requests}\par
+\textbullet\ Which prediction files and summary statistics should I include so that the team can verify the reported results?\par
+\textbullet\ Which experiments, results, and limitations does the current summary cover?\par
+\textbullet\ Given the structure of our Overleaf project, how should I format my contribution so that it fits the existing report?\par
+\textbullet\ Could you organize my AI-assisted work using the same format as my teammates’ logs, distinguishing my requests, the assistant’s contributions, and my verification steps?\par
+\textbf{AI assistance.} ChatGPT helped prepare an English LaTeX supplement and an initial summary of the team’s AI use. For the final appendix, I requested that all four logs be included in full. My writing responsibilities include interpreting the team’s main probe and drawing conclusions across experiments. The main probe uses different models and a different success rule from my supplementary runs.\par
+\subsection*{5. Proposed prompts for the writing stage}
+The following prompts are suggestions for future drafting only.\par
+\textbf{What Do Audio-Visual Benchmarks Measure?}  \par
+“Explain the five-benchmark probe using the paper's actual success rule. State the denominator for each percentage. Explain why a question missed with partial input might still be missed with both streams, and why this does not isolate a binding failure. Keep my EPIC screening results separate.”\par
+\textbf{Conclusion and Future Work}  \par
+“Connect the benchmark probe to the four-ball controls. Compare direct answers, programmatic combination of separately predicted cues, and reasoning from ground-truth cues. Explain what each comparison supports. Identify which fine-tuning gains depend on scoring and avoid generalizing them beyond the tests reported.”\par
+\clearpage
+\endgroup
