@@ -36,7 +36,7 @@ dataset folder. Run the tests with `python -m unittest discover -s tests`.
 - [`synthesis`](https://github.com/binomial14/cv_final/tree/synthesis): Unity pipeline that renders the four-ball clips.
 - [`jc/data-generation`](https://github.com/binomial14/cv_final/tree/jc/data-generation): benchmark adapters and
   filtering, plus a small-model evaluation on AV-SpeakerBench, WorldSense and EPIC-KITCHENS.
-- [`jc/research-website`](https://github.com/binomial14/cv_final/tree/jc/research-website): the project website.
+- [`jc/research-website`](https://github.com/binomial14/audio-visual-integration/tree/jc/research-website): Interactive research website. [Live Demo](https://av-research-2026.vercel.app/).
 
 ## Working together
 
