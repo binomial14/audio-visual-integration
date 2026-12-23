@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Unity v5 ten-clip pilot authoring contract",
+  "description": "Optional strict authoring schema. Also run generate.validate for cross-reference, interval, and geometry checks; render checks remain necessary. This schema is not automatically loaded by the existing runner.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "seed", "duration_s", "fps", "resolution", "room", "camera", "clips"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "seed": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
+    "duration_s": {"const": 5},
+    "fps": {"const": 30},
+    "resolution": {"const": [640, 360]},
+    "room": {
+      "type": "object", "additionalProperties": false,
+      "required": ["width", "depth", "height"],
+      "properties": {
+        "width": {"type": "number", "exclusiveMinimum": 0},
+        "depth": {"type": "number", "exclusiveMinimum": 0},
+        "height": {"type": "number", "exclusiveMinimum": 0}
+      }
+    },
+    "camera": {
+      "type": "object", "additionalProperties": false,
+      "required": ["position", "look_at", "orthographic_scale"],
+      "properties": {
+        "position": {"$ref": "#/$defs/vector3"},
+        "look_at": {"$ref": "#/$defs/vector3"},
+        "orthographic_scale": {"type": "number", "exclusiveMinimum": 0}
+      }
+    },
+    "clips": {
+      "type": "array", "minItems": 10, "maxItems": 10,
+      "items": {"$ref": "#/$defs/clip"}
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[a-zA-Z0-9_-]+$"},
+    "vector3": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+    "object": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "type", "position"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "type": {"enum": ["ball", "person", "dog"]},
+        "position": {"$ref": "#/$defs/vector3"}
+      }
+    },
+    "action": {
+      "type": "object", "additionalProperties": false,
+      "required": ["type", "actor", "start_s", "end_s"],
+      "properties": {
+        "type": {"enum": ["move", "run", "speak", "bark", "drop"]},
+        "actor": {"$ref": "#/$defs/id"},
+        "start_s": {"type": "number", "minimum": 0, "exclusiveMaximum": 5},
+        "end_s": {"type": "number", "exclusiveMinimum": 0, "maximum": 5},
+        "to": {"$ref": "#/$defs/vector3"},
+        "source": {"$ref": "#/$defs/id"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"type": {"enum": ["move", "run"]}}, "required": ["type"]},
+          "then": {"required": ["to"], "not": {"required": ["source"]}},
+          "else": {"not": {"required": ["to"]}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "drop"}}, "required": ["type"]},
+          "then": {"properties": {"end_s": {"const": 5}}},
+          "else": {"not": {"required": ["source"]}}
+        }
+      ]
+    },
+    "clip": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "description", "objects", "actions"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "description": {"type": "string"},
+        "objects": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/object"}},
+        "actions": {"type": "array", "items": {"$ref": "#/$defs/action"}}
+      }
+    }
+  }
+}

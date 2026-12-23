@@ -1,0 +1,32 @@
+# Keep the project portable whether it is a repository root or a subdirectory.
+.venv/
+__pycache__/
+*.py[cod]
+.DS_Store
+
+# Rebuildable or separately distributed artifacts and generated data.
+/builds/
+/containers/
+/output/
+/output_unity/
+/runs/
+/logs/
+/hpc/evidence/
+/hpc/validation.json
+/hpc/software-validation.json
+/hpc/course_guide_fall2026.html
+/unity-pilot/
+*.zip
+*.zip.sha256
+*.tar.gz
+*.tar.gz.sha256
+*.blend1
+/*-[0-9]*.out
+/*-[0-9]*.err
+
+# Unity cache and local editor state. Keep source assets and .meta files.
+/unity/Library/
+/unity/Temp/
+/unity/Logs/
+/unity/Obj/
+/unity/UserSettings/

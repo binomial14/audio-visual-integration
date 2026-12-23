@@ -1,0 +1,26 @@
+Bootstrap: localimage
+From: /share/apps/images/ubuntu-22.04.sif
+
+# %files is staged before Singularity enters the writable rootfs for %post.
+# Creating these mount points in %post would be too late for the initial binds.
+%files
+    hpc/mountpoint-placeholder /scratch/.synthetic-video-mountpoint
+    hpc/mountpoint-placeholder /share/apps/.synthetic-video-mountpoint
+    hpc/mountpoint-placeholder /mnt/.synthetic-video-mountpoint
+    hpc/configure_apt.sh /opt/synthetic-video/configure_apt.sh
+    hpc/install_runtime.sh /opt/synthetic-video/install_runtime.sh
+    hpc/check_runtime.sh /opt/synthetic-video/check_runtime.sh
+
+%post
+    sh /opt/synthetic-video/install_runtime.sh
+
+%environment
+    export PYTHONUNBUFFERED=1
+    export LC_ALL=C.UTF-8
+
+%labels
+    Description "Dependencies for the Unity 2021.3.30f1 synthetic video standalone pilot"
+    Notes "No Unity Editor or license credentials are included. GPU driver libraries come from apptainer --nv."
+
+%test
+    sh /opt/synthetic-video/check_runtime.sh
